@@ -1,0 +1,25 @@
+# ---------------------------------------------------------------------------
+# The assessment brief is marked "Confidential - shared only for assessment
+# purposes". This repository is intended to be public. It must never be
+# committed. Keep the PDF locally; do not `git add -f` it.
+# ---------------------------------------------------------------------------
+*.pdf
+
+# Generated artefacts - regenerated from a documented seed, never committed.
+/data/
+/truth/
+/reports/
+
+# Secrets. .env.example IS committed; .env is not.
+.env
+.env.*
+!.env.example
+
+# Build output
+/bin/
+*.exe
+/web/node_modules/
+
+# NOTE: /web/dist is deliberately NOT ignored. It is embedded into the Go
+# binary via embed.FS, so a clean clone must be able to `go build` with only
+# Go + Docker present, without a Node toolchain.
