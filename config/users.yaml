@@ -1,0 +1,50 @@
+# Operator directory.
+#
+# Seeded with:  go run ./cmd/ctl users seed --actor <you>
+#
+# There is no external identity provider on purpose. The brief requires
+# demonstrable operator and approver boundaries, not a real IdP, and depending
+# on a third party would compromise the clean-environment run.
+#
+# SYNTHETIC CREDENTIALS. These are assessment fixtures, published deliberately
+# so a reviewer can log in from a clean clone. Nothing here is, or resembles, a
+# real credential. A deployment would set `password_hash` instead of
+# `password`, so that no plaintext ever enters a file.
+#
+# Roles
+#   operator  investigates and acts; requests approval for anything material
+#   approver  everything an operator can do, plus authorising overrides and
+#             close decisions — but never their own
+#   auditor   read-only; can inspect the audit chain without holding any
+#             capability to change state
+#
+# At least two enabled approvers are required. With one, every approval would
+# necessarily be a self-approval, and segregation of duties would appear to
+# pass only because nothing could ever be approved. `ctl users seed` rejects a
+# file that defines fewer.
+
+users:
+  - user_id: priya.ops
+    display_name: Priya Nair
+    role: operator
+    password: operator-demo-2026
+
+  - user_id: rahul.ops
+    display_name: Rahul Menon
+    role: operator
+    password: operator-demo-2026
+
+  - user_id: anita.fin
+    display_name: Anita Desai
+    role: approver
+    password: approver-demo-2026
+
+  - user_id: vikram.fin
+    display_name: Vikram Rao
+    role: approver
+    password: approver-demo-2026
+
+  - user_id: sameer.audit
+    display_name: Sameer Iyer
+    role: auditor
+    password: auditor-demo-2026

@@ -1,0 +1,232 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"time"
+
+	"colending/internal/audit"
+	"colending/internal/authz"
+	"colending/internal/config"
+	"colending/internal/httpapi"
+	"colending/internal/store"
+)
+
+func runMigrate(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("migrate", flag.ContinueOnError)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	env, err := config.Load()
+	if err != nil {
+		return err
+	}
+	pool, err := store.Open(ctx, env.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	applied, err := store.Migrate(ctx, pool)
+	if err != nil {
+		return err
+	}
+	if len(applied) == 0 {
+		fmt.Println("schema is up to date")
+		return nil
+	}
+	for _, a := range applied {
+		fmt.Printf("applied %s  %s  (%s)\n", a.Name, a.Checksum[:12], a.Duration.Round(time.Millisecond))
+	}
+	return nil
+}
+
+func runUsers(ctx context.Context, args []string) error {
+	if len(args) == 0 || args[0] != "seed" {
+		return errors.New("usage: ctl users seed [--file config/users.yaml] --actor <user>")
+	}
+
+	fs := flag.NewFlagSet("users seed", flag.ContinueOnError)
+	file := fs.String("file", "config/users.yaml", "user seed file")
+	actor := fs.String("actor", "", "who is performing the seed (recorded in the audit chain)")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	// Every state change names a responsible actor. A seed with no actor is an
+	// unattributable change to who can approve money movements.
+	if *actor == "" {
+		return errors.New("--actor is required: the audit chain records who seeded the directory")
+	}
+
+	spec, err := authz.LoadUserFile(*file)
+	if err != nil {
+		return err
+	}
+
+	env, err := config.Load()
+	if err != nil {
+		return err
+	}
+	pool, err := store.Open(ctx, env.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	res, err := authz.Seed(ctx, pool, spec, *actor, time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	fmt.Println(res.String())
+	for _, u := range res.Created {
+		fmt.Printf("  created   %s\n", u)
+	}
+	for _, u := range res.Updated {
+		fmt.Printf("  updated   %s\n", u)
+	}
+	for _, u := range res.Unchanged {
+		fmt.Printf("  unchanged %s\n", u)
+	}
+	return nil
+}
+
+func runVerify(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: ctl verify chain")
+	}
+	switch args[0] {
+	case "chain":
+	case "full":
+		return errors.New("`verify full` is not implemented yet (milestone M5 in docs/BUILD-PHASES.md)")
+	default:
+		return fmt.Errorf("unknown verify target %q (want chain)", args[0])
+	}
+
+	env, err := config.Load()
+	if err != nil {
+		return err
+	}
+	pool, err := store.Open(ctx, env.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	res, err := audit.Verify(ctx, pool, audit.GlobalChain)
+	if err != nil {
+		return err
+	}
+	fmt.Println(res.String())
+	if !res.OK {
+		return errors.New("audit chain verification failed")
+	}
+	return nil
+}
+
+func runServe(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	addr := fs.String("addr", "", "listen address (default HTTP_ADDR, else :8080)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	env, err := config.Load()
+	if err != nil {
+		return err
+	}
+	if *addr != "" {
+		env.HTTPAddr = *addr
+	}
+	log := newLogger(env)
+
+	pool, err := store.Open(ctx, env.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	secret, err := sessionSecret(env, log)
+	if err != nil {
+		return err
+	}
+	tokens, err := authz.NewTokenIssuer(secret, env.SessionTTL)
+	if err != nil {
+		return err
+	}
+
+	srv := &http.Server{
+		Addr:              env.HTTPAddr,
+		Handler:           httpapi.New(pool, authz.NewPostgresProvider(pool), tokens, log).Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+	}
+
+	errc := make(chan error, 1)
+	go func() {
+		log.Info("serving", "addr", env.HTTPAddr, "session_ttl", env.SessionTTL.String())
+		fmt.Fprintf(os.Stderr, "\n  Control Tower on http://localhost%s\n\n", env.HTTPAddr)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errc <- err
+		}
+	}()
+
+	select {
+	case err := <-errc:
+		return err
+	case <-ctx.Done():
+		// Drain in-flight requests rather than cutting them off mid-response.
+		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		log.Info("shutting down")
+		return srv.Shutdown(shutdownCtx)
+	}
+}
+
+// sessionSecret resolves the signing key, generating an ephemeral one when none
+// is configured.
+//
+// There is deliberately no default value. A baked-in signing key would mean
+// every deployment that forgot to override it shares a forgeable session, and
+// that is a far worse failure than an inconvenient restart.
+func sessionSecret(env config.Env, log *slog.Logger) ([]byte, error) {
+	if env.SessionSecret != "" {
+		if len(env.SessionSecret) < 32 {
+			return nil, fmt.Errorf("AUTH_SESSION_SECRET must be at least 32 characters, got %d", len(env.SessionSecret))
+		}
+		return []byte(env.SessionSecret), nil
+	}
+
+	secret := make([]byte, 32)
+	if _, err := rand.Read(secret); err != nil {
+		return nil, fmt.Errorf("generating an ephemeral session secret: %w", err)
+	}
+	log.Warn("AUTH_SESSION_SECRET is not set; generated an ephemeral key — " +
+		"existing sessions will not survive a restart. Set it for anything but local development.")
+	return secret, nil
+}
+
+func newLogger(env config.Env) *slog.Logger {
+	level := slog.LevelInfo
+	switch env.LogLevel {
+	case "debug":
+		level = slog.LevelDebug
+	case "warn":
+		level = slog.LevelWarn
+	case "error":
+		level = slog.LevelError
+	}
+	opts := &slog.HandlerOptions{Level: level}
+	if env.LogFormat == "text" {
+		return slog.New(slog.NewTextHandler(os.Stderr, opts))
+	}
+	return slog.New(slog.NewJSONHandler(os.Stderr, opts))
+}

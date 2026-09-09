@@ -40,16 +40,17 @@ func commands() []command {
 		{name: "version", summary: "print build identity", run: runVersion},
 		{name: "doctor", summary: "check that configured dependencies are reachable", run: runDoctor},
 
-		{name: "migrate", summary: "apply forward-only schema migrations", milestone: "M1"},
+		{name: "migrate", summary: "apply forward-only schema migrations", run: runMigrate},
+		{name: "users", args: "seed --file <yaml> --actor <user>", summary: "seed the operator directory from config", run: runUsers},
+		{name: "verify", args: "chain", summary: "verify the audit hash chain", run: runVerify},
+		{name: "serve", args: "--addr <addr>", summary: "serve the API and embedded UI", run: runServe},
+
 		{name: "ruleset", args: "activate --file <yaml> --actor <user>", summary: "hash and activate a ruleset version", milestone: "M1"},
 		{name: "clock", args: "advance|set --to <rfc3339>", summary: "move the simulated clock", milestone: "M1"},
-
 		{name: "ingest", args: "--dir <path>", summary: "validate and ingest source feeds", milestone: "M3"},
 		{name: "reconcile", args: "--business-date <date>", summary: "run the deterministic reconciliation", milestone: "M5"},
-		{name: "verify", args: "full|chain", summary: "assert incremental == full recompute; verify the audit chain", milestone: "M5"},
 		{name: "close", args: "--business-date <date>", summary: "produce a reproducible close-or-hold decision", milestone: "M6"},
 		{name: "evaluate", args: "--truth <dir> --out <dir>", summary: "score results against generator ground truth", milestone: "M8"},
-		{name: "serve", args: "--addr <addr>", summary: "serve the API and embedded UI", milestone: "M9"},
 		{name: "demo", summary: "run the full documented flow end to end", milestone: "M8"},
 	}
 }

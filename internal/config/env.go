@@ -53,6 +53,14 @@ type Env struct {
 	HTTPAddr  string
 	LogLevel  string
 	LogFormat string
+
+	// SessionSecret signs session tokens. When empty, `ctl serve` generates a
+	// random one and warns: sessions then do not survive a restart, which is
+	// the correct default for development and unacceptable in production.
+	// Never ship a baked-in default here — a known signing key is a forgeable
+	// session for every deployment that forgot to override it.
+	SessionSecret string
+	SessionTTL    time.Duration
 }
 
 // AIEnabled reports whether any model call may be attempted. Callers use it to
@@ -76,9 +84,10 @@ func Load() (Env, error) {
 		AIModel:      getenv("AI_MODEL", ""),
 		AIAPIKey:     getenv("AI_API_KEY", ""),
 		AIBaseURL:    getenv("AI_BASE_URL", ""),
-		HTTPAddr:     getenv("HTTP_ADDR", ":8080"),
-		LogLevel:     strings.ToLower(getenv("LOG_LEVEL", "info")),
-		LogFormat:    strings.ToLower(getenv("LOG_FORMAT", "json")),
+		HTTPAddr:      getenv("HTTP_ADDR", ":8080"),
+		LogLevel:      strings.ToLower(getenv("LOG_LEVEL", "info")),
+		LogFormat:     strings.ToLower(getenv("LOG_FORMAT", "json")),
+		SessionSecret: getenv("AUTH_SESSION_SECRET", ""),
 	}
 
 	var err error
@@ -86,6 +95,9 @@ func Load() (Env, error) {
 		return Env{}, err
 	}
 	if e.AITimeout, err = getduration("AI_TIMEOUT", 20*time.Second); err != nil {
+		return Env{}, err
+	}
+	if e.SessionTTL, err = getduration("AUTH_SESSION_TTL", 8*time.Hour); err != nil {
 		return Env{}, err
 	}
 	return e, e.Validate()
