@@ -1,0 +1,15 @@
+# ---------------------------------------------------------------------------
+# Line endings are frozen. The Phase 1 determinism gate requires that a
+# documented seed regenerates byte-identical feeds, and testdata/golden holds
+# committed SHA-256 hashes. Git's automatic CRLF conversion would change those
+# hashes between a Windows and a Linux checkout, which would look exactly like
+# a determinism failure.
+#
+# `-text` disables all conversion: bytes on disk == bytes in the object store,
+# on every platform.
+# ---------------------------------------------------------------------------
+* -text
+
+# Generated feeds and golden fixtures: never convert, never diff as text.
+*.csv    -text -diff
+*.jsonl  -text -diff
