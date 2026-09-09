@@ -1,0 +1,151 @@
+// Command ctl is the Co-lending Control Tower control binary.
+//
+// It carries every operator action — migrate, activate a ruleset, advance the
+// simulated clock, ingest, reconcile, verify, close, evaluate, serve — so that
+// there is exactly one entry point to audit and one to document.
+//
+//	go run ./cmd/ctl <command> [flags]
+//
+// Unimplemented commands report the milestone that will deliver them rather
+// than failing obscurely or, worse, silently succeeding.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"syscall"
+	"text/tabwriter"
+
+	"colending/internal/buildinfo"
+	"colending/internal/config"
+	"colending/internal/doctor"
+)
+
+type command struct {
+	name    string
+	args    string
+	summary string
+	// milestone is empty for implemented commands, otherwise the milestone in
+	// docs/BUILD-PHASES.md that delivers it.
+	milestone string
+	run       func(ctx context.Context, args []string) error
+}
+
+func commands() []command {
+	return []command{
+		{name: "version", summary: "print build identity", run: runVersion},
+		{name: "doctor", summary: "check that configured dependencies are reachable", run: runDoctor},
+
+		{name: "migrate", summary: "apply forward-only schema migrations", milestone: "M1"},
+		{name: "ruleset", args: "activate --file <yaml> --actor <user>", summary: "hash and activate a ruleset version", milestone: "M1"},
+		{name: "clock", args: "advance|set --to <rfc3339>", summary: "move the simulated clock", milestone: "M1"},
+
+		{name: "ingest", args: "--dir <path>", summary: "validate and ingest source feeds", milestone: "M3"},
+		{name: "reconcile", args: "--business-date <date>", summary: "run the deterministic reconciliation", milestone: "M5"},
+		{name: "verify", args: "full|chain", summary: "assert incremental == full recompute; verify the audit chain", milestone: "M5"},
+		{name: "close", args: "--business-date <date>", summary: "produce a reproducible close-or-hold decision", milestone: "M6"},
+		{name: "evaluate", args: "--truth <dir> --out <dir>", summary: "score results against generator ground truth", milestone: "M8"},
+		{name: "serve", args: "--addr <addr>", summary: "serve the API and embedded UI", milestone: "M9"},
+		{name: "demo", summary: "run the full documented flow end to end", milestone: "M8"},
+	}
+}
+
+func main() {
+	if err := run(); err != nil {
+		if errors.Is(err, context.Canceled) {
+			// Operator pressed Ctrl-C. Not a failure.
+			os.Exit(130)
+		}
+		fmt.Fprintf(os.Stderr, "ctl: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	flag.Usage = usage
+	flag.Parse()
+
+	args := flag.Args()
+	if len(args) == 0 {
+		usage()
+		return errors.New("no command given")
+	}
+
+	name := args[0]
+	for _, c := range commands() {
+		if c.name != name {
+			continue
+		}
+		if c.milestone != "" {
+			return fmt.Errorf("command %q is not implemented yet (milestone %s in docs/BUILD-PHASES.md)", name, c.milestone)
+		}
+
+		// Cancel on interrupt so a long run stops between transactions rather
+		// than mid-write.
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return c.run(ctx, args[1:])
+	}
+
+	usage()
+	return fmt.Errorf("unknown command %q", name)
+}
+
+func usage() {
+	w := tabwriter.NewWriter(os.Stderr, 0, 4, 2, ' ', 0)
+	fmt.Fprintf(w, "Co-lending Control Tower %s\n\n", buildinfo.Get().Version)
+	fmt.Fprintf(w, "Usage:\tgo run ./cmd/ctl <command> [flags]\n\n")
+	fmt.Fprintf(w, "Commands:\n")
+	for _, c := range commands() {
+		invocation := c.name
+		if c.args != "" {
+			invocation += " " + c.args
+		}
+		status := ""
+		if c.milestone != "" {
+			status = "\t(pending " + c.milestone + ")"
+		}
+		fmt.Fprintf(w, "  %s\t%s%s\n", invocation, c.summary, status)
+	}
+	fmt.Fprintf(w, "\nConfiguration is read from the environment, seeded from .env.\n")
+	fmt.Fprintf(w, "See .env.example. Financial rules live in config/ruleset.*.yaml, not here.\n")
+	w.Flush()
+}
+
+func runVersion(_ context.Context, args []string) error {
+	fs := flag.NewFlagSet("version", flag.ContinueOnError)
+	short := fs.Bool("short", false, "print only the version string")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	info := buildinfo.Get()
+	if *short {
+		fmt.Println(info.Version)
+		return nil
+	}
+	fmt.Print(info.String())
+	return nil
+}
+
+func runDoctor(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	env, err := config.Load()
+	if err != nil {
+		return err
+	}
+
+	report := doctor.Run(ctx, env)
+	fmt.Print(report.String())
+	if !report.OK() {
+		return errors.New("one or more required dependencies are unreachable")
+	}
+	return nil
+}

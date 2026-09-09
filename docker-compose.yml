@@ -1,0 +1,58 @@
+# Co-lending Control Tower — local dependencies.
+#
+#   docker compose up -d
+#
+# Host ports are env-overridable because 5432/6379 are frequently already in
+# use on a developer machine. A clean environment gets the standard ports with
+# no configuration; set POSTGRES_PORT / REDIS_PORT in .env to move them.
+#
+# Image tags are pinned to a minor version. A floating `:latest` would break
+# the reproducibility claim the Phase 1 gate rests on.
+
+name: colending-control-tower
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: colending-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-colending}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-colending}
+      POSTGRES_DB: ${POSTGRES_DB:-colending}
+      # Deterministic collation. Sort order participates in reconciliation
+      # ordering, so it must not vary with the host locale.
+      POSTGRES_INITDB_ARGS: "--locale=C --encoding=UTF8"
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-colending} -d ${POSTGRES_DB:-colending}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    container_name: colending-redis
+    restart: unless-stopped
+    # Redis carries ingestion only. It is optional by design: REDIS_ENABLED=false
+    # swaps the stream for an in-process channel on the same code path, and the
+    # test suite runs that way so the deterministic path is the exercised one.
+    command: ["redis-server", "--appendonly", "yes", "--save", ""]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+
+volumes:
+  postgres-data:
+  redis-data:
