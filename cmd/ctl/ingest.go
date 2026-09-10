@@ -6,11 +6,13 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"time"
 
 	"colending/internal/clock"
 	"colending/internal/config"
 	"colending/internal/contracts"
 	"colending/internal/ingest"
+	"colending/internal/metrics"
 	"colending/internal/queue"
 	"colending/internal/ruleset"
 	"colending/internal/store"
@@ -100,12 +102,36 @@ func runIngest(ctx context.Context, args []string) error {
 	}
 	defer q.Close()
 
+	runID := ingest.RunID(now, plan)
+	log := newLogger(env).With("run_id", runID, "rule_version", short12(ruleVersion))
+	log.Info("ingest started", "files", len(plan.Files), "batches", len(plan.Batches))
+	for _, b := range plan.Batches {
+		log.Info("batch planned", "batch_id", b.BatchID, "partner", b.Partner, "source", b.Source, "received_count", b.ReceivedCount)
+	}
+
+	sampler := metrics.StartMemorySampler(50 * time.Millisecond)
+	started := time.Now().UTC()
 	rep, err := ingest.Run(ctx, pool, q, plan, ruleVersion, *actor, now)
+	finished := time.Now().UTC()
+	peak := sampler.Stop()
+
 	fmt.Print(rep.String())
 	if err != nil {
+		log.Error("ingest failed", "error", err)
 		return err
 	}
+	log.Info("ingest finished", "rows_accepted", rep.RowsAccepted, "rows_quarantined", rep.RowsQuarantined, "batches_sealed", rep.BatchesSealed)
 	printFindings(plan)
+
+	report := metrics.NewReport(rep.RunID, "ingest", ruleVersion, "", started)
+	report.AddStage("ingest", started, finished, rep.RowsAccepted+rep.RowsQuarantined)
+	report.Finish(finished, rep.RowsAccepted+rep.RowsQuarantined, peak)
+	if err := metrics.Persist(ctx, pool, *report); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: could not persist run metrics: %v\n", err)
+	}
+	if err := metrics.AppendJSON(metrics.DefaultReportPath, *report); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: could not write %s: %v\n", metrics.DefaultReportPath, err)
+	}
 	return nil
 }
 

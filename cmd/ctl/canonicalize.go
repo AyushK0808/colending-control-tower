@@ -5,10 +5,13 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"os"
+	"time"
 
 	"colending/internal/canonical"
 	"colending/internal/clock"
 	"colending/internal/config"
+	"colending/internal/metrics"
 	"colending/internal/ruleset"
 	"colending/internal/store"
 )
@@ -42,9 +45,33 @@ func runCanonicalize(ctx context.Context, args []string) error {
 		return err
 	}
 
+	runID := canonical.RunID(now, ruleVersion)
+	log := newLogger(env).With("run_id", runID, "rule_version", short12(ruleVersion))
+	log.Info("canonicalize started")
+
+	sampler := metrics.StartMemorySampler(50 * time.Millisecond)
+	started := time.Now().UTC()
 	rep, err := canonical.Run(ctx, pool, rules, ruleVersion, *actor, now)
+	finished := time.Now().UTC()
+	peak := sampler.Stop()
+
 	fmt.Print(rep.String())
-	return err
+	if err != nil {
+		log.Error("canonicalize failed", "error", err)
+		return err
+	}
+	log.Info("canonicalize finished", "normalised", rep.Normalised, "skipped", rep.Skipped, "findings", rep.Findings)
+
+	report := metrics.NewReport(rep.RunID, "canonicalize", ruleVersion, "", started)
+	report.AddStage("canonicalize", started, finished, rep.Normalised)
+	report.Finish(finished, rep.Normalised, peak)
+	if err := metrics.Persist(ctx, pool, *report); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: could not persist run metrics: %v\n", err)
+	}
+	if err := metrics.AppendJSON(metrics.DefaultReportPath, *report); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: could not write %s: %v\n", metrics.DefaultReportPath, err)
+	}
+	return nil
 }
 
 func runTrace(ctx context.Context, args []string) error {

@@ -40,7 +40,7 @@ func Sync(ctx context.Context, pool *pgxpool.Pool, ownership OwnershipTable, rul
 	if actor == "" {
 		return Report{}, errors.New("exception: actor is required — the audit chain records who synced the queue")
 	}
-	rep := Report{RunID: runID("exsync", now)}
+	rep := Report{RunID: SyncRunID(now)}
 
 	dup, err := duplicateBusinessEvents(ctx, pool)
 	if err != nil {
@@ -193,13 +193,13 @@ func openEventException(ctx context.Context, pool *pgxpool.Pool, e unresolvedEve
 
 	id := exceptionID(class, e.CanonicalID)
 	evidence, err := json.Marshal(map[string]any{
-		"canonical_id":     e.CanonicalID,
+		"canonical_id":      e.CanonicalID,
 		"business_event_id": nullable(e.BusinessEventID),
-		"partner_code":     e.PartnerCode,
-		"source_system":    e.SourceSystem,
-		"source_status":    e.SourceStatus,
-		"canonical_status": e.CanonicalStatus,
-		"raw_location":     e.RawLocation,
+		"partner_code":      e.PartnerCode,
+		"source_system":     e.SourceSystem,
+		"source_status":     e.SourceStatus,
+		"canonical_status":  e.CanonicalStatus,
+		"raw_location":      e.RawLocation,
 	})
 	if err != nil {
 		return false, fmt.Errorf("exception: marshalling evidence for %s: %w", id, err)

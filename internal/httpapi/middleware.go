@@ -112,6 +112,11 @@ func (s *Server) requestLogger(next http.Handler) http.Handler {
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(rec, r)
 
+		s.counters.total.Add(1)
+		if rec.status >= 500 {
+			s.counters.errors.Add(1)
+		}
+
 		level := slog.LevelInfo
 		if rec.status >= 500 {
 			level = slog.LevelError

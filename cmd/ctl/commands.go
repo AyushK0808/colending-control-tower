@@ -399,3 +399,14 @@ func newLogger(env config.Env) *slog.Logger {
 	}
 	return slog.New(slog.NewJSONHandler(os.Stderr, opts))
 }
+
+// short12 renders a rule-version hash the way every report and log line in
+// this system does — the first 12 characters — so a reviewer can eyeball
+// which ruleset a line ran under without the full 64-character hash crowding
+// every line.
+func short12(h string) string {
+	if len(h) > 12 {
+		return h[:12]
+	}
+	return h
+}

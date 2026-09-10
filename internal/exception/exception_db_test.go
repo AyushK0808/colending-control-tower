@@ -334,7 +334,7 @@ func mustSeedException(t *testing.T, ctx context.Context, pool *pgxpool.Pool, id
 			 detected_at, priority, sla_due_at, evidence, rule_or_model, rule_version,
 			 cause, cause_confidence, owner, next_action, escalation_path, status, overridable,
 			 created_run_id, created_at, updated_at)
-		VALUES ($1,$2,'P001',$3,'INR',$4,$5,'medium',$6,'{}'::jsonb,'test','` + testRuleVersion + `',
+		VALUES ($1,$2,'P001',$3,'INR',$4,$5,'medium',$6,'{}'::jsonb,'test','`+testRuleVersion+`',
 			'test fixture','inferred','Operations','review','Operations lead','open',$7,'test-run',$5,$5)`,
 		id, classification, amount, businessDate, now, now.Add(24*time.Hour), overridable)
 	if err != nil {

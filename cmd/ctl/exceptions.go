@@ -5,11 +5,14 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"os"
+	"time"
 
 	"colending/internal/authz"
 	"colending/internal/clock"
 	"colending/internal/config"
 	"colending/internal/exception"
+	"colending/internal/metrics"
 	"colending/internal/ruleset"
 	"colending/internal/store"
 )
@@ -66,12 +69,32 @@ func runExceptionsSync(ctx context.Context, args []string) error {
 		return err
 	}
 
+	runID := exception.SyncRunID(now)
+	log := newLogger(env).With("run_id", runID, "rule_version", short12(ruleVersion))
+	log.Info("exception sync started")
+
+	sampler := metrics.StartMemorySampler(50 * time.Millisecond)
+	started := time.Now().UTC()
 	rep, err := exception.Sync(ctx, pool, ownership, ruleVersion, *actor, now)
+	finished := time.Now().UTC()
+	peak := sampler.Stop()
 	if err != nil {
+		log.Error("exception sync failed", "error", err)
 		return err
 	}
 	fmt.Printf("exception sync %s: %d unresolved event(s) seen, %d exception(s) opened (%d control-total), %d already open\n",
 		rep.RunID, rep.EventsSeen, rep.Opened, rep.ControlTotal, rep.AlreadyOpen)
+	log.Info("exception sync finished", "events_seen", rep.EventsSeen, "opened", rep.Opened, "control_total", rep.ControlTotal)
+
+	report := metrics.NewReport(rep.RunID, "exception_sync", ruleVersion, "", started)
+	report.AddStage("exception_sync", started, finished, rep.EventsSeen)
+	report.Finish(finished, rep.EventsSeen, peak)
+	if err := metrics.Persist(ctx, pool, *report); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: could not persist run metrics: %v\n", err)
+	}
+	if err := metrics.AppendJSON(metrics.DefaultReportPath, *report); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: could not write %s: %v\n", metrics.DefaultReportPath, err)
+	}
 	return nil
 }
 
@@ -221,11 +244,31 @@ func runClose(ctx context.Context, args []string) error {
 		return err
 	}
 
+	log := newLogger(env).With("rule_version", short12(ruleVersion), "business_date", *businessDate)
+	log.Info("close started")
+
+	sampler := metrics.StartMemorySampler(50 * time.Millisecond)
+	started := time.Now().UTC()
 	dec, err := exception.Close(ctx, pool, policy, ruleVersion, *businessDate, *actor, now)
+	finished := time.Now().UTC()
+	peak := sampler.Stop()
 	if err != nil {
+		log.Error("close failed", "error", err)
 		return err
 	}
+	log = log.With("run_id", dec.CloseID)
 	fmt.Printf("close %s: %s for business date %s (no-op: %v)\n", dec.CloseID, dec.Decision, dec.BusinessDate, dec.NoOp)
+	log.Info("close finished", "decision", string(dec.Decision), "blocking_count", len(dec.BlockingItems), "no_op", dec.NoOp)
+
+	report := metrics.NewReport(dec.CloseID, "close", ruleVersion, dec.BusinessDate, started)
+	report.AddStage("close", started, finished, len(dec.BlockingItems))
+	report.Finish(finished, len(dec.BlockingItems), peak)
+	if err := metrics.Persist(ctx, pool, *report); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: could not persist run metrics: %v\n", err)
+	}
+	if err := metrics.AppendJSON(metrics.DefaultReportPath, *report); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: could not write %s: %v\n", metrics.DefaultReportPath, err)
+	}
 	if dec.Decision == exception.DecisionHold {
 		fmt.Printf("  blocking %d exception(s), %s INR total:\n", len(dec.BlockingItems), dec.BlockingTotal)
 		for _, it := range dec.BlockingItems {

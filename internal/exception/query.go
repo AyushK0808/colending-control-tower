@@ -24,8 +24,8 @@ func scanException(row pgx.Row) (Exception, error) {
 	var e Exception
 	var (
 		amountText, priority, classification, confidence, status string
-		date                                                      time.Time
-		evidence                                                  []byte
+		date                                                     time.Time
+		evidence                                                 []byte
 	)
 	if err := row.Scan(
 		&e.ExceptionID, &classification, &e.BusinessEventID, &e.PartnerCode, &amountText, &e.Currency, &date,

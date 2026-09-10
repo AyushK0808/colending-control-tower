@@ -20,6 +20,7 @@ type Server struct {
 	tokens   *authz.TokenIssuer
 	log      *slog.Logger
 	throttle *loginThrottle
+	counters *requestCounters
 
 	handler http.Handler
 }
@@ -34,15 +35,17 @@ func New(pool *pgxpool.Pool, users *authz.PostgresProvider, tokens *authz.TokenI
 		tokens:   tokens,
 		log:      log,
 		throttle: newLoginThrottle(),
+		counters: &requestCounters{},
 	}
 
 	mux := http.NewServeMux()
 
-	// Liveness and readiness. Unauthenticated by design: a health probe that
-	// needs a credential is a health probe that will page you at 3am for the
-	// wrong reason.
+	// Liveness, readiness and metrics. Unauthenticated by design: a health
+	// probe or scrape target that needs a credential is one that will page
+	// you at 3am for the wrong reason.
 	mux.HandleFunc("GET /healthz", s.handleHealth)
 	mux.HandleFunc("GET /readyz", s.handleReady)
+	mux.HandleFunc("GET /metrics", s.handleMetrics)
 
 	// Session.
 	mux.HandleFunc("POST /api/auth/login", requireJSON(s.handleLogin))

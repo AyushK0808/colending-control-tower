@@ -83,11 +83,11 @@ const (
 type Status string
 
 const (
-	StatusOpen             Status = "open"
-	StatusOwned            Status = "owned"
-	StatusPendingApproval  Status = "pending_approval"
-	StatusOverridden       Status = "overridden"
-	StatusResolved         Status = "resolved"
+	StatusOpen            Status = "open"
+	StatusOwned           Status = "owned"
+	StatusPendingApproval Status = "pending_approval"
+	StatusOverridden      Status = "overridden"
+	StatusResolved        Status = "resolved"
 )
 
 // MemberType names what an exception_member row points at.
@@ -220,3 +220,8 @@ func absAmount(a money.Amount) money.Amount {
 func runID(prefix string, now time.Time) string {
 	return prefix + "-" + now.UTC().Format("20060102T150405Z")
 }
+
+// SyncRunID names a Sync run by the simulated instant it ran at — computable
+// before calling Sync, so a caller can attach it to a scoped logger for
+// every line the run produces.
+func SyncRunID(now time.Time) string { return runID("exsync", now) }
