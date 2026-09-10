@@ -54,6 +54,18 @@ func New(pool *pgxpool.Pool, users *authz.PostgresProvider, tokens *authz.TokenI
 	mux.HandleFunc("GET /api/audit", s.requirePermission(authz.PermRead, s.handleAuditList))
 	mux.HandleFunc("GET /api/audit/verify", s.requirePermission(authz.PermRead, s.handleAuditVerify))
 
+	// Exception queue. Read is available to every authenticated role;
+	// commenting and claiming are operator actions; overriding is available to
+	// any actor holding PermAct, and Override itself enforces segregation of
+	// duties above the configured exposure threshold. Close is PermClose only
+	// — the approver role — because a close decision is exactly the kind of
+	// material action brief §8 reserves for it.
+	mux.HandleFunc("GET /api/exceptions", s.requirePermission(authz.PermRead, s.handleExceptionsList))
+	mux.HandleFunc("GET /api/exceptions/{id}", s.requirePermission(authz.PermRead, s.handleExceptionDetail))
+	mux.HandleFunc("POST /api/exceptions/{id}/comment", requireJSON(s.requirePermission(authz.PermAct, s.handleExceptionComment)))
+	mux.HandleFunc("POST /api/exceptions/{id}/override", requireJSON(s.requirePermission(authz.PermAct, s.handleExceptionOverride)))
+	mux.HandleFunc("POST /api/close", requireJSON(s.requirePermission(authz.PermClose, s.handleClose)))
+
 	// The single-page UI. Registered last so every API route wins the match.
 	mux.Handle("GET /", spaHandler())
 

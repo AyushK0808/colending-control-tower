@@ -1,0 +1,76 @@
+# Exception ownership and escalation, reproduced from brief §7 verbatim.
+#
+# Activated implicitly by being loaded at exception-sync time (see
+# `internal/exception`), and hashed like every other file that can change an
+# operational outcome. It is not part of config/ruleset.*.yaml because
+# ownership routing does not change a financial result — it changes who is
+# told about one — but it is still configuration, never a hard-coded switch,
+# per brief §7's close-policy instruction "thresholds must be configuration,
+# not hard-coded logic", which applies here by the same reasoning.
+#
+# sla_hours is the policy/SLA clock brief §7 requires on every exception
+# record. It is deliberately per classification: a control-total mismatch
+# blocks close and is not something Finance can sit on for two days the way a
+# routine status mismatch can.
+
+name: ownership-baseline
+
+classes:
+  - classification: missing_or_malformed_partner_event
+    owner: "Partner operations / integration support"
+    next_action: "Confirm delivery with the partner; resubmit the event or document why it is genuinely absent"
+    escalation_path: "Partner operations lead -> Partner management"
+    sla_hours: 24
+    overridable: true
+
+  - classification: duplicate_business_event
+    owner: "Engineering / source partner"
+    next_action: "Confirm with the partner whether this is a duplicate delivery or a duplicate disbursement instruction, and cancel or accept accordingly"
+    escalation_path: "Integration engineering -> Source partner technical contact"
+    sla_hours: 24
+    overridable: true
+
+  - classification: amount_or_allocation_mismatch
+    owner: "Finance / lending operations"
+    next_action: "Reconcile the instructed, debited and booked amounts against the partner agreement; correct via a new versioned event, never by editing the source record"
+    escalation_path: "Finance reconciliation lead -> Lending operations"
+    sla_hours: 24
+    overridable: true
+
+  - classification: status_mismatch
+    owner: "Operations, with engineering investigation where required"
+    next_action: "Determine the best-supported status across sources and confirm with the reporting source of truth"
+    escalation_path: "Co-lending operations -> Engineering (if the disagreement recurs across a partner)"
+    sla_hours: 48
+    overridable: true
+
+  - classification: orphan_reversal
+    owner: "Finance and engineering"
+    next_action: "Trace the reversal to a valid original event; if none exists, treat as a partner-side anomaly and escalate"
+    escalation_path: "Finance reconciliation lead -> Integration engineering"
+    sla_hours: 24
+    overridable: true
+
+  - classification: schema_or_contract_breach
+    owner: "Integration engineering"
+    next_action: "Correct the partner's field mapping or the active ruleset's status_map, and re-normalise under a new rule version"
+    escalation_path: "Integration engineering -> Partner management"
+    sla_hours: 48
+    overridable: true
+
+  - classification: control_total_mismatch
+    owner: "Finance"
+    next_action: "Investigate the batch's declared totals against its accepted records before any close attempt"
+    escalation_path: "Finance reconciliation lead -> Head of Finance Operations"
+    sla_hours: 12
+    # Verbatim from brief §7: "Control-total mismatch -> Finance; close remains
+    # blocked." This is the one classification no override endpoint may route
+    # around, regardless of exposure or approver.
+    overridable: false
+
+  - classification: unresolved_unclassified
+    owner: "Co-lending operations"
+    next_action: "Review the match trace and evidence; classify further once the cause is understood"
+    escalation_path: "Co-lending operations -> Product and engineering"
+    sla_hours: 48
+    overridable: true

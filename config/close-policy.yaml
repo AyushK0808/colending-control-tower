@@ -1,0 +1,31 @@
+# Close-or-hold policy. Activated implicitly by being loaded at close time
+# (see `internal/exception`), and hashed like every other file that decides a
+# financial outcome — recorded on every close_run row as policy_hash, so a
+# close decision is reproducible from exactly the file that produced it.
+#
+# Brief §7: "Thresholds must be configuration, not hard-coded logic. A hold
+# decision must identify the blocking records and value." Both hold here:
+# override_approval_threshold_inr is read from this file, never a Go constant,
+# and Close() always returns the exact blocking exceptions and their INR sum.
+
+name: close-policy-baseline
+
+close:
+  # Exception statuses that block a business date from closing. An exception
+  # leaves this set only by being resolved or, where its classification
+  # permits it, overridden.
+  blocking_statuses: ["open", "owned", "pending_approval"]
+
+  # Exposure in INR above which an override requires an approver distinct
+  # from the acting operator (segregation of duties, brief §8). At or below
+  # this figure an operator may override directly; self-approval is refused
+  # at every exposure, per self_approval_permitted below.
+  override_approval_threshold_inr: "100000.00"
+
+  # Brief §8 Segregation of duties: "Material override and close approval
+  # cannot be silently self-approved." This is never true regardless of
+  # exposure — it exists as an explicit, visible switch rather than an
+  # assumption buried in code, and internal/authz.CheckSegregationOfDuties is
+  # the single enforcement point every override and close-approval path calls
+  # through.
+  self_approval_permitted: false
