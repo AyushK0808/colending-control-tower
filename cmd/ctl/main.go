@@ -45,8 +45,8 @@ func commands() []command {
 		{name: "verify", args: "chain", summary: "verify the audit hash chain", run: runVerify},
 		{name: "serve", args: "--addr <addr>", summary: "serve the API and embedded UI", run: runServe},
 
-		{name: "ruleset", args: "activate --file <yaml> --actor <user>", summary: "hash and activate a ruleset version", milestone: "M1"},
-		{name: "clock", args: "advance|set --to <rfc3339>", summary: "move the simulated clock", milestone: "M1"},
+		{name: "ruleset", args: "activate --file <yaml> --actor <user>", summary: "hash and activate a ruleset version", run: runRuleset},
+		{name: "clock", args: "set --to <rfc3339>|advance --by <duration> --actor <user>", summary: "move the simulated clock", run: runClock},
 		{name: "ingest", args: "--dir <path>", summary: "validate and ingest source feeds", milestone: "M3"},
 		{name: "reconcile", args: "--business-date <date>", summary: "run the deterministic reconciliation", milestone: "M5"},
 		{name: "close", args: "--business-date <date>", summary: "produce a reproducible close-or-hold decision", milestone: "M6"},

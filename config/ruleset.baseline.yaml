@@ -1,0 +1,21 @@
+# Baseline ruleset. Activated with:
+#   go run ./cmd/ctl ruleset activate --file config/ruleset.baseline.yaml --actor <user>
+#
+# Every value here can change a financial outcome, so every value here is
+# versioned by the hash of this file, not by its filename or a comment.
+# Matching thresholds (M5), close policy (M6) and ownership routing (M6) grow
+# this file as those milestones land; it starts minimal and complete rather
+# than speculative.
+
+name: baseline
+
+reconciliation:
+  # IANA zone the business date is computed in. Never system-local: the whole
+  # point is that a reviewer in a different zone gets the same answer.
+  timezone: "Asia/Kolkata"
+  # Quoted deliberately — an unquoted 18:00 parses as the YAML 1.1 sexagesimal
+  # integer 1080 in some parsers.
+  daily_cutoff: "18:00"
+  # Grace window after cut-off before an absent counterpart becomes unresolved
+  # rather than pending.
+  grace_minutes: 120

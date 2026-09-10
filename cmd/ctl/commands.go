@@ -13,8 +13,10 @@ import (
 
 	"colending/internal/audit"
 	"colending/internal/authz"
+	"colending/internal/clock"
 	"colending/internal/config"
 	"colending/internal/httpapi"
+	"colending/internal/ruleset"
 	"colending/internal/store"
 )
 
@@ -95,6 +97,125 @@ func runUsers(ctx context.Context, args []string) error {
 		fmt.Printf("  unchanged %s\n", u)
 	}
 	return nil
+}
+
+func runRuleset(ctx context.Context, args []string) error {
+	if len(args) == 0 || args[0] != "activate" {
+		return errors.New("usage: ctl ruleset activate --file <yaml> --actor <user>")
+	}
+
+	fs := flag.NewFlagSet("ruleset activate", flag.ContinueOnError)
+	file := fs.String("file", "", "ruleset YAML file")
+	actor := fs.String("actor", "", "who is activating this ruleset (recorded in the audit chain)")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	if *file == "" {
+		return errors.New("--file is required")
+	}
+	if *actor == "" {
+		return errors.New("--actor is required: the audit chain records who activated this ruleset")
+	}
+
+	spec, err := ruleset.LoadFile(*file)
+	if err != nil {
+		return err
+	}
+
+	env, err := config.Load()
+	if err != nil {
+		return err
+	}
+	pool, err := store.Open(ctx, env.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	c := clock.New(pool)
+	now, err := c.Now(ctx)
+	if err != nil {
+		return err
+	}
+
+	res, err := ruleset.Activate(ctx, pool, spec, *actor, now)
+	if err != nil {
+		return err
+	}
+	fmt.Println(res.String())
+	return nil
+}
+
+func runClock(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: ctl clock set --to <rfc3339> --actor <user> | ctl clock advance --by <duration> --actor <user>")
+	}
+
+	env, err := config.Load()
+	if err != nil {
+		return err
+	}
+	pool, err := store.Open(ctx, env.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	c := clock.New(pool)
+
+	switch args[0] {
+	case "set":
+		fs := flag.NewFlagSet("clock set", flag.ContinueOnError)
+		to := fs.String("to", "", "RFC3339 timestamp to set the clock to")
+		actor := fs.String("actor", "", "who is moving the clock (recorded in the audit chain)")
+		reason := fs.String("reason", "", "why the clock is moving")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if *to == "" {
+			return errors.New("--to is required (RFC3339, e.g. 2026-09-14T00:00:00+05:30)")
+		}
+		if *actor == "" {
+			return errors.New("--actor is required: the audit chain records who moved the clock")
+		}
+		t, err := time.Parse(time.RFC3339, *to)
+		if err != nil {
+			return fmt.Errorf("--to %q is not RFC3339: %w", *to, err)
+		}
+		now, err := c.Set(ctx, t, *actor, *reason)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("clock set to %s\n", now.Format(time.RFC3339))
+		return nil
+
+	case "advance":
+		fs := flag.NewFlagSet("clock advance", flag.ContinueOnError)
+		by := fs.String("by", "", "duration to advance, e.g. 24h")
+		actor := fs.String("actor", "", "who is advancing the clock (recorded in the audit chain)")
+		reason := fs.String("reason", "", "why the clock is advancing")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if *by == "" {
+			return errors.New("--by is required, e.g. --by 24h")
+		}
+		if *actor == "" {
+			return errors.New("--actor is required: the audit chain records who advanced the clock")
+		}
+		d, err := time.ParseDuration(*by)
+		if err != nil {
+			return fmt.Errorf("--by %q is not a duration: %w", *by, err)
+		}
+		now, err := c.Advance(ctx, d, *actor, *reason)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("clock advanced to %s\n", now.Format(time.RFC3339))
+		return nil
+
+	default:
+		return fmt.Errorf("unknown clock subcommand %q (want set or advance)", args[0])
+	}
 }
 
 func runVerify(ctx context.Context, args []string) error {
