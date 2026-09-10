@@ -69,3 +69,30 @@ canonical:
       RETURNED: FAILED
       BOUNCED: FAILED
       REVERSED: REVERSED
+
+matching:
+  # How many business dates on either side of an event's own date still count
+  # as "the same reconciliation window" for level 1 and level 2. 0 in this
+  # build: every composite shape and decoy the generator produces stays
+  # within one business date by construction, and widening this needlessly
+  # only grows the candidate set the subset-sum bound has to protect against.
+  window_days: 0
+
+  # The hard bound on how many legs a composite candidate set may contain
+  # before it is abandoned rather than searched. Prevents subset-sum from
+  # going quadratic on a bad config; a test asserts candidate-set size stays
+  # bounded regardless of population size. The generator's seed-A config caps
+  # real composites at 4 legs, so 6 leaves headroom without inviting a
+  # combinatorial search.
+  max_fan_out: 6
+
+  # Level 2 corroboration threshold, brief §6: "arithmetic sum is necessary
+  # but not sufficient". A leg carrying the instruction reference is always
+  # sufficient on its own (referenced composite) and needs no further check.
+  # Where no leg is referenced, the fan-out above must still fall inside
+  # this bound to be accepted — everything above it is declined and, if the
+  # sum still matched, surfaces as unresolved with a POSSIBLE_COMPOSITE hint
+  # rather than silently accepted. It is deliberately the same figure as
+  # max_fan_out here: a config that wants a looser corroboration bound than
+  # its own search bound is asking to accept candidates it never searched.
+  unreferenced_corroboration_max_fan_out: 6

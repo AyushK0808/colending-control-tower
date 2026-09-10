@@ -8,11 +8,12 @@ every break owned, every close decision supported by evidence.
 > Time comes from the simulated clock.
 
 **Status: in build.** The audit chain, the operator directory,
-authentication, the UI shell, the deterministic generator, ingestion and the
-canonical model are working. Reconciliation, the exception queue and close
-control are not yet built — the navigation labels each unbuilt view with the
-milestone that delivers it, and `ctl` reports the same for every
-unimplemented command. See
+authentication, the UI shell, the deterministic generator, ingestion, the
+canonical model and deterministic reconciliation (matching, the state
+machine, the control equation) are working — that is the brief's mandatory
+gate, M0 through M5. The exception queue and close control are not yet
+built — the navigation labels each unbuilt view with the milestone that
+delivers it, and `ctl` reports the same for every unimplemented command. See
 [docs/BUILD-PHASES.md](docs/BUILD-PHASES.md).
 
 ---
@@ -55,7 +56,10 @@ go run ./cmd/ctl users seed --actor …    seed the operator directory
 go run ./cmd/ctl ingest --dir …          validate and ingest source feeds
 go run ./cmd/ctl canonicalize --actor …  normalise accepted records to the canonical model
 go run ./cmd/ctl trace --id …            retrieve the source line behind a canonical event
+go run ./cmd/ctl reconcile [--business-date <date>] --actor <user>
+                                          run deterministic matching and the control equation
 go run ./cmd/ctl verify chain            verify the audit hash chain
+go run ./cmd/ctl verify full --actor …   recompute from zero, compare to live state
 go run ./cmd/ctl serve --addr :8080      serve the API and embedded UI
 ```
 
@@ -71,6 +75,23 @@ go test ./...
 The suite runs with no external dependency: no database, no Redis, no model
 backend. That is deliberate — the deterministic path is the one that must always
 be exercisable.
+
+Every package's pure logic — the generator, ingestion parsing, canonical
+normalisation, matching — is covered this way, with no database reachable at
+all.
+
+**With Postgres running**, each package's `*_db_test.go` files additionally
+exercise persistence, idempotency and the database's own constraints — several
+packages truncate and reuse the same shared tables, so run them one package at
+a time rather than letting `go test` fan packages out concurrently:
+
+```bash
+go test -p 1 ./...
+```
+
+Without `-p 1`, two packages' DB suites can run against the same live
+database simultaneously and contend over the same rows — a real limitation of
+testing against one shared instance rather than a fault in either package.
 
 ### Frontend
 
@@ -257,6 +278,85 @@ go run ./cmd/ctl trace --id <canonical_id>       # retrieve the untouched source
   ruleset is deliberately not a side effect of running it twice; that is a
   new decision about existing records and will get its own audited path.
 
+### Reconciliation — matching, the state machine, the control equation
+
+Deterministic matching across four levels (brief §6 levels 1, 2, 3 and 5 —
+level 4, probable matching, is Phase 2 stretch work), a single authoritative
+state per canonical event, and a control equation that must balance in count
+and INR on every run, per batch, with `unaccounted == 0` exactly.
+
+```bash
+go run ./cmd/ctl reconcile --actor priya.ops               # process every unresolved/pending event
+go run ./cmd/ctl reconcile --business-date 2026-09-14 --actor priya.ops
+go run ./cmd/ctl verify full --actor priya.ops              # ledger fold: recompute from zero, compare
+```
+
+**The levels.**
+
+- **L1 exact** — one originator, one LMS booking (where present), one bank
+  leg for the same business event, agreeing exactly on amount, currency,
+  canonical status, and business date within the configured window.
+- **L2 composite** — arithmetic sum is necessary but never sufficient.
+  A *referenced* split, where every leg carries the instruction reference
+  back, needs no search: the reference is corroboration enough on its own.
+  An *unreferenced* split or a many-to-one net settlement is found by a
+  bounded subset-sum search within `(partner, business_date)`, and is
+  accepted only when the fan-out found also falls inside the configured
+  corroboration bound. A sum that is exact but exceeds that bound is never
+  silently accepted — it surfaces unresolved with a `POSSIBLE_COMPOSITE`
+  hint, evidence attached.
+- **L3 timing** — absent from a source but still inside the ruleset's
+  cut-off-plus-grace window against the *simulated* clock: `pending`, with a
+  stored `expires_at`. Not an exception yet. Applies uniformly to every
+  source, including an orphan reversal with no originating instruction
+  anywhere — it gets the same grace before becoming unresolved.
+- **L5 unresolved** — the fallback, and never a silent one: every subject
+  that reaches it carries a `match_trace` row per level actually evaluated,
+  naming exactly why each one declined. That trace is queryable without
+  re-running anything, which is the difference between an exception queue
+  and a black box.
+
+**Why the decoy sum-match is never matched.** A decoy's value is
+constructed to equal the sum of several *unrelated* instructions — each of
+which already has its own separate, correct settlement. By the time the
+composite search runs, those instructions are already `matched` at L1 and
+are therefore never candidates at all; the decoy's search finds no available
+combination and is declined, not because its arithmetic was rejected but
+because nothing eligible was ever offered to it. On seed A, 18 decoys ship
+and all 18 land unresolved.
+
+**Three enforcement layers**, not one:
+
+1. **Structural.** `canonical_event.recon_state` is the single authoritative
+   column (delta D5), and `match_member`'s `UNIQUE(canonical_id)` makes
+   `one_accepted_match_per_event` a database constraint — a second acceptance
+   for an already-matched event is refused outright, not merely avoided by
+   convention.
+2. **Assertion.** After every run, `accepted = matched + pending + unresolved`
+   is asserted per `(source_system, batch_id)`, in both count and INR, with a
+   loud failure naming the offending batch and the exact delta. Reversals
+   surface as their own term (delta D10) rather than folding invisibly into
+   `matched`.
+3. **Ledger fold.** `ctl verify full` re-derives canonical events and
+   matching from `source_record` alone — via the identical pure functions the
+   live system runs, not a second implementation — and compares the result
+   to the live tables, reporting the first `canonical_id` where they diverge.
+   "Recompute from zero" here means a fresh in-memory call to the same
+   deterministic code, not a separate Postgres schema: the property being
+   proved is that the functions agree with themselves, and that only
+   requires calling them again.
+
+**Determinism.** Every candidate set the matcher builds is sorted before
+being searched — by business date, then source system, then source record id,
+and nothing else. No map iteration, no goroutine, no insertion order is ever
+allowed to change an outcome; `TestRunIsDeterministic` feeds the matcher the
+same events in two different input orders and asserts byte-identical output.
+
+**Reruns are true no-ops.** `match_group_id` is derived from the level and
+its sorted members, never allocated, so re-matching an already-matched event
+writes nothing new. A rerun of a fully reconciled batch produces zero new
+groups, zero new transitions, and zero new audit rows — verified directly.
+
 ---
 
 ## Design notes
@@ -279,8 +379,17 @@ When the control equation balances, there is no orange anywhere on screen.
 
 ## Known limitations
 
-- Reconciliation, the exception queue and close control are not built yet.
-  Views for them are visible but disabled, labelled with their milestone.
+- The exception queue and close control are not built yet. Views for them
+  are visible but disabled, labelled with their milestone.
+- `ctl reconcile --business-date D` scopes the *report* to D; the candidate
+  set it matches against is always every unresolved-or-pending canonical
+  event, not just D's. Filtering the input by date would silently exclude a
+  legitimate composite counterpart dated a day either side, which is exactly
+  what `matching.window_days` exists to allow.
+- `ctl verify full`'s "recompute from zero" is a fresh in-memory call to the
+  same pure functions, not a separate Postgres schema — see the
+  reconciliation section above for why that is the honest scope of the
+  property being proved.
 - **P003 declares no control totals.** Nine of seed A's twenty-seven batches
   therefore cannot be balanced against anything. They are recorded as
   `control_total_assertable = false` with a null verdict, and a database

@@ -22,6 +22,30 @@ type Rules struct {
 	Name           string         `json:"name"`
 	Reconciliation Reconciliation `json:"reconciliation"`
 	Canonical      Canonical      `json:"canonical"`
+	Matching       Matching       `json:"matching"`
+}
+
+// Matching carries the thresholds that decide when a composite candidate is
+// accepted rather than merely arithmetically plausible.
+//
+// Brief §6: "arithmetic sum is necessary but not sufficient." These values are
+// what makes that sentence enforceable rather than aspirational — they are the
+// difference between a matcher that would accept a decoy sum-match and one
+// that does not.
+type Matching struct {
+	// WindowDays is how many business dates on either side of an event's own
+	// date still count as the same reconciliation window for level 1 and
+	// level 2 candidate selection.
+	WindowDays int `json:"window_days"`
+	// MaxFanOut bounds how many legs a composite candidate set may contain
+	// before the search abandons it. This is what stops subset-sum from
+	// going quadratic on a misconfigured population.
+	MaxFanOut int `json:"max_fan_out"`
+	// UnreferencedCorroborationMaxFanOut bounds accepted fan-out for a
+	// composite with no leg carrying the instruction reference. Above it, a
+	// sum-only match is declined and, if the arithmetic still held, reported
+	// unresolved with a POSSIBLE_COMPOSITE hint rather than accepted.
+	UnreferencedCorroborationMaxFanOut int `json:"unreferenced_corroboration_max_fan_out"`
 }
 
 // Canonical carries the decisions that turn a source record into a canonical
@@ -136,6 +160,21 @@ func decodeRules(canonical []byte, source string) (Rules, error) {
 					"which is not one of SUCCESS, PENDING, FAILED, REVERSED", source, from, to)
 			}
 		}
+	}
+	if r.Matching.WindowDays < 0 {
+		return Rules{}, fmt.Errorf("ruleset: matching.window_days must not be negative")
+	}
+	if r.Matching.MaxFanOut < 2 {
+		return Rules{}, fmt.Errorf("ruleset: matching.max_fan_out must be at least 2 — " +
+			"a composite by definition has more than one leg")
+	}
+	if r.Matching.UnreferencedCorroborationMaxFanOut < 0 {
+		return Rules{}, fmt.Errorf("ruleset: matching.unreferenced_corroboration_max_fan_out must not be negative")
+	}
+	if r.Matching.UnreferencedCorroborationMaxFanOut > r.Matching.MaxFanOut {
+		return Rules{}, fmt.Errorf("ruleset: matching.unreferenced_corroboration_max_fan_out (%d) exceeds "+
+			"matching.max_fan_out (%d) — a corroboration bound looser than the search bound would accept "+
+			"candidates the search never looked for", r.Matching.UnreferencedCorroborationMaxFanOut, r.Matching.MaxFanOut)
 	}
 	return r, nil
 }

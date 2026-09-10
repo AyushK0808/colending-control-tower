@@ -50,7 +50,7 @@ func commands() []command {
 		{name: "ingest", args: "--dir <path> --actor <user>", summary: "validate and ingest source feeds", run: runIngest},
 		{name: "canonicalize", args: "--actor <user>", summary: "normalise accepted source records to the canonical model", run: runCanonicalize},
 		{name: "trace", args: "--id <canonical_id>", summary: "retrieve the untouched source line behind a canonical event", run: runTrace},
-		{name: "reconcile", args: "--business-date <date>", summary: "run the deterministic reconciliation", milestone: "M5"},
+		{name: "reconcile", args: "[--business-date <date>] --actor <user>", summary: "run the deterministic reconciliation", run: runReconcile},
 		{name: "close", args: "--business-date <date>", summary: "produce a reproducible close-or-hold decision", milestone: "M6"},
 		{name: "evaluate", args: "--truth <dir> --out <dir>", summary: "score results against generator ground truth", milestone: "M8"},
 		{name: "demo", summary: "run the full documented flow end to end", milestone: "M8"},

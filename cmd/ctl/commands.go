@@ -16,6 +16,7 @@ import (
 	"colending/internal/clock"
 	"colending/internal/config"
 	"colending/internal/httpapi"
+	"colending/internal/match"
 	"colending/internal/ruleset"
 	"colending/internal/store"
 )
@@ -220,16 +221,19 @@ func runClock(ctx context.Context, args []string) error {
 
 func runVerify(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: ctl verify chain")
+		return errors.New("usage: ctl verify chain | ctl verify full --actor <user>")
 	}
 	switch args[0] {
 	case "chain":
+		return runVerifyChain(ctx)
 	case "full":
-		return errors.New("`verify full` is not implemented yet (milestone M5 in docs/BUILD-PHASES.md)")
+		return runVerifyFull(ctx, args[1:])
 	default:
-		return fmt.Errorf("unknown verify target %q (want chain)", args[0])
+		return fmt.Errorf("unknown verify target %q (want chain or full)", args[0])
 	}
+}
 
+func runVerifyChain(ctx context.Context) error {
 	env, err := config.Load()
 	if err != nil {
 		return err
@@ -247,6 +251,50 @@ func runVerify(ctx context.Context, args []string) error {
 	fmt.Println(res.String())
 	if !res.OK {
 		return errors.New("audit chain verification failed")
+	}
+	return nil
+}
+
+// runVerifyFull recomputes canonical events and matching from source records
+// — via the same pure functions the live system runs — and compares the
+// result to the live database's current state, reporting the first canonical
+// event where they disagree.
+func runVerifyFull(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("verify full", flag.ContinueOnError)
+	actor := fs.String("actor", "", "who is running the verification (recorded in the audit chain)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *actor == "" {
+		return errors.New("--actor is required: the audit chain records who verified")
+	}
+
+	env, err := config.Load()
+	if err != nil {
+		return err
+	}
+	pool, err := store.Open(ctx, env.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	rules, ruleVersion, err := ruleset.ActiveRules(ctx, pool)
+	if err != nil {
+		return err
+	}
+	now, err := clock.New(pool).Now(ctx)
+	if err != nil {
+		return err
+	}
+
+	res, err := match.VerifyFull(ctx, pool, rules, ruleVersion, *actor, now)
+	if err != nil {
+		return err
+	}
+	fmt.Println(res.String())
+	if !res.OK {
+		return errors.New("verify full: live state and a fresh recompute disagree")
 	}
 	return nil
 }
