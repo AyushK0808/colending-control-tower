@@ -1,0 +1,45 @@
+# Seed B — the fresh evaluation seed, brief §9's fairness rule: "Phase 1 must
+# be evaluated on a fresh seed that was not used while tuning rules."
+#
+# Every value below is byte-identical to config/generator.seed-a.yaml except
+# `seed` and `business_dates` (shifted forward so Seed B is a distinct
+# population on distinct business dates, not a relabelling of Seed A's rows).
+# No anomaly rate, threshold, composite shape, or decoy count changed after
+# Seed A's scorecard (internal/evaluate, committed before this file) was
+# written — that ordering is what internal/evaluate's own commit history
+# proves, not merely a claim documented here.
+seed: 20260915
+
+business_dates: ["2026-09-21", "2026-09-22", "2026-09-23"]
+cutoff_local: "18:00"
+timezone: "Asia/Kolkata"
+
+partners: ["P001", "P002", "P003"]
+
+population:
+  instruction_count: 1800
+  min_amount_paise: 500000     # ₹5,000
+  max_amount_paise: 500000000  # ₹50,00,000
+
+anomalies:
+  missing: 0.04
+  duplicate: 0.03
+  amount_mismatch: 0.04
+  status_mismatch: 0.03
+  timing: 0.04
+
+  reference_mismatch: 0.03
+  orphan_reversal_count: 12
+  schema_drift: 0.02
+  control_total_mismatch_count: 6
+
+composite:
+  referenced_split_count: 25
+  unreferenced_split_count: 20
+  net_settlement_count: 15
+  min_legs: 2
+  max_legs: 4
+
+decoy:
+  count: 18
+  legs_per_decoy: 2
