@@ -1,16 +1,34 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
-import { ApiError, api, type Identity, type Session } from "./api";
+import { ApiError, api, formatINR, formatTs, type Identity, type LedgerResponse, type Session } from "./api";
 
 /**
- * The control equation is the hero of the product: one line that must balance,
- * on every screen, drillable to the rows behind every term.
+ * The control equation is the hero of the product: one line that must
+ * balance, on every screen, drillable to the rows behind every term.
  *
- * It is rendered here in its unpopulated form on purpose. The terms arrive with
- * the reconciliation engine in M5; showing invented numbers in the meantime
- * would be exactly the failure this system exists to prevent.
+ * Every figure here is read back from control_total_snapshot — the same
+ * numbers `ctl reconcile` printed and committed — never recomputed on the
+ * fly by the browser. The "query" line under the table is the literal SQL
+ * that produced it, per the M9 exit gate that every tile reveal its query.
  */
 export function LedgerView() {
+  const [data, setData] = useState<LedgerResponse | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setData(await api.ledger());
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "could not read the ledger");
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const t = data?.totals;
+
   return (
     <>
       <h1>Ledger</h1>
@@ -20,44 +38,114 @@ export function LedgerView() {
         both count and value.
       </p>
 
+      {error && (
+        <div className="notice error" role="alert">
+          {error}
+        </div>
+      )}
+
       <div className="panel">
         <div className="panel-head">
           <h2>Control equation</h2>
-          <p>per source system and batch</p>
+          <p>accepted = matched + pending + unresolved, across every batch</p>
         </div>
         <div className="panel-body">
-          <div className="equation">
-            <div>
-              <span className="lbl">ingested </span>
-              <span className="placeholder">—</span>
-              <span className="lbl"> · </span>
-              <span className="placeholder">—</span>
-            </div>
-            <div>
-              <span className="op">= </span>
-              <span className="lbl">matched </span>
-              <span className="placeholder">—</span>
-              <span className="op"> + </span>
-              <span className="lbl">pending </span>
-              <span className="placeholder">—</span>
-              <span className="op"> + </span>
-              <span className="lbl">unresolved </span>
-              <span className="placeholder">—</span>
-              <span className="op"> + </span>
-              <span className="lbl">quarantined </span>
-              <span className="placeholder">—</span>
-            </div>
-            <div>
-              <span className="op">→ </span>
-              <span className="lbl">unaccounted </span>
-              <span className="placeholder">—</span>
-            </div>
-          </div>
+          {!data ? (
+            <p className="dim small">loading…</p>
+          ) : (
+            <>
+              <div className="equation">
+                <div>
+                  <span className="lbl">accepted </span>
+                  <span className="mono">{t?.accepted_count}</span>
+                </div>
+                <div>
+                  <span className="op">= </span>
+                  <span className="lbl">matched </span>
+                  <span className="mono">{t?.matched_count}</span>
+                  <span className="op"> + </span>
+                  <span className="lbl">pending </span>
+                  <span className="mono">{t?.pending_count}</span>
+                  <span className="op"> + </span>
+                  <span className="lbl">unresolved </span>
+                  <span className="mono">{t?.unresolved_count}</span>
+                </div>
+                <div>
+                  <span className="op">→ </span>
+                  <span className="lbl">unaccounted </span>
+                  <span className={`mono ${t?.balanced ? "" : "unaccounted-nonzero"}`}>{t?.unaccounted_count}</span>
+                  {t && (
+                    <span className={`badge ${t.balanced ? "role-approver" : "role-operator"}`} style={{ marginLeft: 8 }}>
+                      {t.balanced ? "balanced" : "UNBALANCED"}
+                    </span>
+                  )}
+                </div>
+              </div>
+              <p className="dim small mono" style={{ marginTop: 12, marginBottom: 0 }}>
+                {data.query}
+              </p>
+            </>
+          )}
+        </div>
+      </div>
 
-          <p className="dim small" style={{ marginTop: 12, marginBottom: 0 }}>
-            Populated by the reconciliation engine in milestone M5. Reversals surface as their own
-            term rather than being folded silently into the matched value.
-          </p>
+      <div className="panel">
+        <div className="panel-head">
+          <h2>Per batch</h2>
+          <p>{data?.batches.length ?? 0} batches with a reconciliation snapshot</p>
+        </div>
+        <div className="panel-body flush">
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>batch</th>
+                  <th>partner</th>
+                  <th>source</th>
+                  <th className="num">accepted</th>
+                  <th className="num">matched</th>
+                  <th className="num">pending</th>
+                  <th className="num">unresolved</th>
+                  <th className="num">reversals</th>
+                  <th className="num">unaccounted</th>
+                  <th className="num">snapshotted</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data?.batches.map((b) => (
+                  <tr key={b.batch_key}>
+                    <td className="mono dim">{b.batch_key}</td>
+                    <td className="mono">{b.partner}</td>
+                    <td className="mono">{b.source}</td>
+                    <td className="num mono">
+                      {b.accepted_count} · {formatINR(Number(b.accepted_inr))}
+                    </td>
+                    <td className="num mono">
+                      {b.matched_count} · {formatINR(Number(b.matched_inr))}
+                    </td>
+                    <td className="num mono">{b.pending_count}</td>
+                    <td className="num mono">
+                      {b.unresolved_count} · {formatINR(Number(b.unresolved_inr))}
+                    </td>
+                    <td className="num mono dim">
+                      {b.reversal_count} · {formatINR(Number(b.reversal_inr))}
+                    </td>
+                    <td className={`num mono ${b.unaccounted_count !== 0 ? "unaccounted-nonzero" : ""}`}>
+                      {b.unaccounted_count} · {formatINR(Number(b.unaccounted_inr))}
+                    </td>
+                    <td className="num mono dim ts">{formatTs(b.snapshotted_at)}</td>
+                  </tr>
+                ))}
+                {data?.batches.length === 0 && (
+                  <tr>
+                    <td colSpan={10} className="dim">
+                      No reconciliation snapshots yet. Run <code>ctl reconcile --actor you</code>.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
     </>

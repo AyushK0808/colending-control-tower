@@ -2,6 +2,10 @@ import { useState } from "react";
 
 import type { Session } from "./api";
 import { AuditView } from "./AuditView";
+import { BatchesView } from "./BatchesView";
+import { CloseView } from "./CloseView";
+import { MetricsView } from "./MetricsView";
+import { QueueView } from "./QueueView";
 import { LedgerView, UsersView } from "./views";
 
 type ViewId = "ledger" | "batches" | "queue" | "close" | "audit" | "users" | "metrics";
@@ -20,10 +24,10 @@ const NAV: ReadonlyArray<{ group: string; items: NavEntry[] }> = [
   {
     group: "Reconciliation",
     items: [
-      { id: "ledger", label: "Ledger", pending: "M5" },
-      { id: "batches", label: "Batches", pending: "M3" },
-      { id: "queue", label: "Exception queue", pending: "M6" },
-      { id: "close", label: "Close", pending: "M6" },
+      { id: "ledger", label: "Ledger" },
+      { id: "batches", label: "Batches" },
+      { id: "queue", label: "Exception queue" },
+      { id: "close", label: "Close" },
     ],
   },
   {
@@ -31,7 +35,7 @@ const NAV: ReadonlyArray<{ group: string; items: NavEntry[] }> = [
     items: [
       { id: "audit", label: "Audit chain" },
       { id: "users", label: "Directory" },
-      { id: "metrics", label: "Metrics", pending: "M8" },
+      { id: "metrics", label: "Metrics" },
     ],
   },
 ];
@@ -79,6 +83,10 @@ export function Shell({ session, onSignOut }: { session: Session; onSignOut: () 
         {view === "audit" && <AuditView />}
         {view === "users" && <UsersView session={session} />}
         {view === "ledger" && <LedgerView />}
+        {view === "batches" && <BatchesView />}
+        {view === "queue" && <QueueView session={session} />}
+        {view === "close" && <CloseView session={session} />}
+        {view === "metrics" && <MetricsView />}
       </main>
     </div>
   );

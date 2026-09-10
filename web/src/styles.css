@@ -383,6 +383,18 @@ button.link {
 .badge.role-auditor {
   color: var(--text-dim);
 }
+/* Priority badges reuse the state palette (matched/pending/unresolved) rather
+   than introducing new hues — --signal stays reserved for unaccounted value
+   only, never for "this is merely high priority". */
+.badge.priority-high {
+  color: var(--unresolved);
+}
+.badge.priority-medium {
+  color: var(--pending);
+}
+.badge.priority-low {
+  color: var(--text-dim);
+}
 
 .chain-ok {
   color: var(--matched);

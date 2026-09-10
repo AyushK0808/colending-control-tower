@@ -43,6 +43,118 @@ export interface ChainVerification {
   detail?: string;
 }
 
+export interface LedgerBatch {
+  batch_key: string;
+  partner: string;
+  source: string;
+  accepted_count: number;
+  accepted_inr: string;
+  quarantined_count: number;
+  matched_count: number;
+  matched_inr: string;
+  pending_count: number;
+  pending_inr: string;
+  unresolved_count: number;
+  unresolved_inr: string;
+  reversal_count: number;
+  reversal_inr: string;
+  unaccounted_count: number;
+  unaccounted_inr: string;
+  snapshotted_at: string;
+}
+
+export interface LedgerResponse {
+  batches: LedgerBatch[];
+  totals: {
+    accepted_count: number;
+    matched_count: number;
+    pending_count: number;
+    unresolved_count: number;
+    unaccounted_count: number;
+    balanced: boolean;
+  };
+  query: string;
+}
+
+export interface Batch {
+  batch_key: string;
+  batch_id: string;
+  partner: string;
+  source: string;
+  business_date: string | null;
+  received_count: number;
+  received_inr: string;
+  accepted_count: number;
+  accepted_inr: string;
+  quarantined_count: number;
+  control_total_assertable: boolean;
+  control_total_ok: boolean | null;
+  sealed: boolean;
+}
+
+export interface QuarantineRow {
+  quarantine_id: number;
+  reason_code: string;
+  detail: string;
+  raw_location: string;
+  raw_line: string;
+  quarantined_at: string;
+}
+
+export type ExceptionStatus = "open" | "owned" | "pending_approval" | "overridden" | "resolved";
+
+export interface ExceptionRecord {
+  ExceptionID: string;
+  Classification: string;
+  BusinessEventID: string;
+  PartnerCode: string;
+  Amount: string;
+  Currency: string;
+  BusinessDate: string;
+  DetectedAt: string;
+  Priority: "low" | "medium" | "high";
+  SLADueAt: string;
+  Evidence: Record<string, unknown>;
+  RuleOrModel: string;
+  RuleVersion: string;
+  Cause: string;
+  CauseConfidence: "confirmed" | "inferred";
+  Owner: string;
+  NextAction: string;
+  EscalationPath: string;
+  Status: ExceptionStatus;
+  OwnedBy: string;
+  Overridable: boolean;
+  CreatedRunID: string;
+  CreatedAt: string;
+  UpdatedAt: string;
+  Members?: { Type: string; ID: string }[];
+}
+
+export interface ExceptionComment {
+  comment_id: number;
+  exception_id: string;
+  actor: string;
+  body: string;
+  attachment_ref: string;
+  created_at: string;
+}
+
+export interface ExceptionDetail {
+  exception: ExceptionRecord;
+  comments: ExceptionComment[];
+  history: AuditEntry[];
+}
+
+export interface CloseDecision {
+  CloseID: string;
+  BusinessDate: string;
+  Decision: "close" | "hold";
+  BlockingItems: { ExceptionID: string; Classification: string; Amount: string; Overridable: boolean }[] | null;
+  BlockingTotal: string;
+  NoOp: boolean;
+}
+
 export class ApiError extends Error {
   readonly status: number;
   constructor(status: number, message: string) {
@@ -108,6 +220,40 @@ export const api = {
   audit: () => request<{ entries: AuditEntry[]; limit: number }>("/api/audit"),
 
   verifyChain: () => request<ChainVerification>("/api/audit/verify"),
+
+  ledger: () => request<LedgerResponse>("/api/ledger"),
+
+  batches: () => request<{ batches: Batch[] }>("/api/batches"),
+
+  batchQuarantine: (batchKey: string) =>
+    request<{ quarantine: QuarantineRow[] }>(`/api/batches/${encodeURIComponent(batchKey)}/quarantine`),
+
+  exceptions: (filter?: { status?: string; classification?: string; business_date?: string }) => {
+    const qs = new URLSearchParams();
+    if (filter?.status) qs.set("status", filter.status);
+    if (filter?.classification) qs.set("classification", filter.classification);
+    if (filter?.business_date) qs.set("business_date", filter.business_date);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return request<{ exceptions: ExceptionRecord[] }>(`/api/exceptions${suffix}`);
+  },
+
+  exceptionDetail: (id: string) => request<ExceptionDetail>(`/api/exceptions/${encodeURIComponent(id)}`),
+
+  exceptionComment: (id: string, body: string, attachmentRef?: string) =>
+    postJSON<ExceptionComment>(`/api/exceptions/${encodeURIComponent(id)}/comment`, {
+      body,
+      attachment_ref: attachmentRef ?? "",
+    }),
+
+  exceptionOverride: (id: string, reason: string, approverUserId?: string) =>
+    postJSON<{ ExceptionID: string; RequiredApprover: boolean; ApproverUserID: string }>(
+      `/api/exceptions/${encodeURIComponent(id)}/override`,
+      { reason, approver_user_id: approverUserId ?? "" },
+    ),
+
+  close: (businessDate: string) => postJSON<CloseDecision>("/api/close", { business_date: businessDate }),
+
+  scorecard: (seed?: string) => request<unknown>(`/api/scorecard${seed ? `?seed=${encodeURIComponent(seed)}` : ""}`),
 };
 
 /** Formats a timestamp for display: seconds precision, no locale surprises. */

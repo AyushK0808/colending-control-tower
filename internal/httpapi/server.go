@@ -69,6 +69,13 @@ func New(pool *pgxpool.Pool, users *authz.PostgresProvider, tokens *authz.TokenI
 	mux.HandleFunc("POST /api/exceptions/{id}/override", requireJSON(s.requirePermission(authz.PermAct, s.handleExceptionOverride)))
 	mux.HandleFunc("POST /api/close", requireJSON(s.requirePermission(authz.PermClose, s.handleClose)))
 
+	// Ledger, batches and the evaluation scorecard — read surface, available
+	// to every authenticated role.
+	mux.HandleFunc("GET /api/ledger", s.requirePermission(authz.PermRead, s.handleLedger))
+	mux.HandleFunc("GET /api/batches", s.requirePermission(authz.PermRead, s.handleBatches))
+	mux.HandleFunc("GET /api/batches/{batch_key}/quarantine", s.requirePermission(authz.PermRead, s.handleBatchQuarantine))
+	mux.HandleFunc("GET /api/scorecard", s.requirePermission(authz.PermRead, s.handleScorecard))
+
 	// The single-page UI. Registered last so every API route wins the match.
 	mux.Handle("GET /", spaHandler())
 
