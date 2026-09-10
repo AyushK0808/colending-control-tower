@@ -1,0 +1,146 @@
+# Decision log
+
+Trade-offs made, alternatives rejected, and what would come next — brief
+§10's stretch-submission requirement. Ordered roughly by when each decision
+landed (M0 → M11), not by importance.
+
+## Trade-offs and rejected alternatives
+
+**One binary, embedded UI, vs. a separate frontend deployment.**
+Chose one Go binary that embeds the built React app (`go:embed`). Rejected: a
+separately deployed SPA talking to a separate API service. The brief's "run
+from a clean environment" requirement is the deciding factor — a second
+deployable is a second thing that can be misconfigured, and for an
+individual-scale assessment (or, honestly, for most co-lending partner
+volumes short of the Phase 2 numbers) the operational simplicity outweighs
+the independent-scaling benefit a split deployment would buy.
+
+**A single global audit chain vs. partitioned chains from the start.**
+Chose one global hash chain with an advisory lock, documented as a known,
+named limitation rather than solved speculatively. Rejected: building
+per-partition chains in Phase 1. At Phase 1's actual data volume the global
+chain's serialisation point is not a real bottleneck, and building the
+partitioned version without a workload that exercises it would be guessing at
+an interface nobody could validate. The Phase 2 design
+([PHASE2-SCALE.md](PHASE2-SCALE.md)) specifies the replacement in enough
+detail to build against instead.
+
+**Deterministic matching before any probabilistic logic.**
+The brief's matching hierarchy (exact → composite → timing → probable →
+unresolved) is taken literally: M11's probable matching (level 4) is planned
+to be disabled by default, trained only on Seed A ground truth, and required
+to leave every Phase 1 number bit-identical whether it is on or off. Rejected:
+blending a probability score into the deterministic result even as a
+tie-breaker. The brief's critical rule — "a probable match is not a
+reconciled transaction unless it crosses a documented, approved policy
+threshold" — only means something if the deterministic result is provably
+unaffected by the model's mere presence, which is why that bit-identical
+property is written as an exit-gate test, not left as a design intention.
+
+**Exceptions derived from existing facts, not a second classification
+pass.** M6's exception queue classifies from what `internal/ingest` and
+`internal/match` already recorded (an unmapped status, a duplicate-event
+finding, the control equation's own assertion) rather than re-deriving root
+cause independently. Rejected: a separate rules engine that re-inspects raw
+records to guess a cause. Two systems independently guessing at "why" would
+disagree eventually, and reconciling that disagreement is worse than the
+honest alternative: label most causes `inferred` rather than manufacture
+false confidence (`internal/exception`'s `cause_confidence` field, and the
+build-plan trap it exists to close).
+
+**Close policy and ownership as separate, hashed YAML files, not columns in
+the ruleset.** `config/close-policy.yaml` and `config/ownership.yaml` are
+loaded and hashed independently of `config/ruleset.*.yaml`. Rejected: folding
+them into the ruleset file. A rule version changes a *financial* result; a
+close-policy or ownership change decides *who is told* and *when a date may
+close* — different questions, and conflating them would mean a routing typo
+fix forces a full ruleset re-hash and re-activation, muddying what "same rule
+version" is supposed to mean.
+
+**Evaluation harness reads ground truth; nothing else does, ever.**
+`internal/evaluate` is the one package in this codebase permitted to import
+ground truth. Rejected: passing ground truth labels into the generator's own
+output pipeline for convenience, or reading them from reconciliation code
+paths "just for debugging." The brief's fairness rule depends entirely on
+this boundary holding, so it holds structurally (a separate package, a
+separate directory `truth/` never read by `ctl ingest`/`canonicalize`/
+`reconcile`), not by convention.
+
+## What would be built next (in priority order)
+
+1. **M12 AI assist** (root-cause narration, exception clustering) — read-only
+   with respect to financial state per the brief's Phase 2 rule; deferred
+   because M8–M11 already demonstrate the harder, higher-stakes half of
+   Phase 2 (a working probable-match model with a provable deterministic
+   fallback), and AI narration is additive polish on top of a queue that
+   already carries evidence and cause.
+2. **Per-partition audit chains + daily Merkle root** — specified in
+   [PHASE2-SCALE.md](PHASE2-SCALE.md); the first thing to build once a real
+   multi-tenant workload exists to validate the partition boundary against.
+3. **A real second approver-selection UX** — the override flow today accepts
+   an approver's `user_id` as a text field; a picker constrained to identities
+   holding the approve permission (excluding the acting operator) would close
+   the last rough edge in the segregation-of-duties flow.
+4. **Prioritisation model (brief §7 Phase 2)** — value, age, customer impact,
+   close dependency, recurrence, regulatory relevance, feeding a transparent,
+   explainable ranking above the current priority-band heuristic
+   (`internal/exception.priorityFor`).
+
+## Security, privacy, model-risk and abuse (brief §10, stretch)
+
+**Security.** Sessions are HttpOnly, `SameSite=Strict` JWTs signed with an
+HMAC secret that must be explicitly configured in anything but local
+development (`cmd/ctl` refuses to default one). CSRF is defended by the
+combination of `SameSite=Strict` and a hard `Content-Type:
+application/json` requirement on every state-changing route — a cross-site
+form submission can set neither. A login throttle
+(`internal/httpapi.loginThrottle`) rate-limits credential stuffing per
+`(user_id, client_ip)` pair. The content-security policy is `default-src
+'self'` with no third-party origin permitted at all, because the UI is built
+and embedded rather than loaded from a CDN. At Phase 2 scale, the API layer
+would additionally sit behind a WAF and the session secret would move to a
+managed secret store with rotation, neither of which changes the
+application-level contract described above.
+
+**Privacy.** Brief §8: "use only synthetic data; minimise and mask any
+fields presented as sensitive." The generator produces no real personal,
+customer, employee, or borrower data — every identifier is synthetic and
+generated (`internal/generator`). `customer_surrogate` is a one-way SHA-256
+derivation over configured fields, never a received identifier, so no
+canonical row carries anything that could be reversed to an actual person
+even in a Phase 2 deployment against real partner data. The UI does not
+currently mask `customer_surrogate` on the exception detail panel (D8) — a
+known gap: it is a derived, non-reversible value, so it is lower-severity
+than an unmasked raw identifier, but the honest next step (M9 follow-up) is
+to truncate it for display the same way audit hashes are already truncated.
+
+**Model risk (M11 — see this file's M11 addendum below once built).** The one
+place any statistical model is planned to touch this system: a logistic
+regression scorer, disabled by default, trained only on Seed A ground truth,
+with an explicit `accept_threshold` and `propose_threshold` that are ruleset
+values — versioned, hashed, and changeable only through the same audited
+`ctl ruleset activate --actor <you>` path as every other financial rule.
+Below `propose_threshold` an item stays unresolved. Between the two
+thresholds it becomes a `match_proposal` that **requires an approver's
+explicit confirmation** and never silently enters `match_member`. At or
+above `accept_threshold` it auto-accepts but is tagged level 4 everywhere —
+visible in the ledger, the exception trace, and the scorecard — so it can
+never be mistaken for, or silently counted as, a Phase 1 deterministic
+match. Precision and recall are reported in the `phase2` scorecard block
+only, never blended into the Phase 1 figures.
+
+**Abuse.** The exception override and close-decision endpoints are the two
+surfaces with real leverage over a business outcome, and both are role-gated
+server-side (`internal/httpapi.requirePermission`), never trusted from a
+client-supplied role claim. Segregation of duties
+(`authz.CheckSegregationOfDuties`) refuses a self-approval at the handler,
+not the UI, so a scripted client hitting the API directly gets the same
+refusal a browser user would — and the refusal itself is audited, so a
+scripted abuse attempt leaves the same evidence trail a manual one would.
+The login throttle bounds how fast a hostile client can grow the audit log
+with refused attempts. No endpoint accepts a raw SQL fragment, a file path
+outside a fixed set of directories, or an amount that bypasses
+`internal/money`'s exact-decimal parsing — the class of abuse this system is
+most exposed to is a malformed or adversarial *partner file*, which is
+exactly what `internal/ingest`'s quarantine path exists to absorb without
+losing evidence or corrupting other batches.
