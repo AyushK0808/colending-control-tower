@@ -19,3 +19,53 @@ reconciliation:
   # Grace window after cut-off before an absent counterpart becomes unresolved
   # rather than pending.
   grace_minutes: 120
+
+canonical:
+  # D7. Brief §5 requires a customer surrogate in the canonical model, but no
+  # source contract requires anyone to send one. Rather than leave the column
+  # empty or invent an identifier, it is derived deterministically from fields
+  # we do receive:
+  #
+  #   customer_surrogate = base32(sha256(v1 ‖ v2 ‖ …))[:20]
+  #
+  # The inputs are listed here rather than hard-coded, because which fields
+  # stand in for a customer is an assumption about the data, and an assumption
+  # that can change a grouping belongs in a versioned file. A record missing
+  # any of them gets no surrogate at all — never a surrogate derived from a
+  # partial key, which would silently merge unrelated customers.
+  customer_key_fields: ["partner_code", "partner_loan_ref"]
+
+  # Three source vocabularies, one canonical one. An unmapped status becomes
+  # UNKNOWN and raises a finding; it never falls through to SUCCESS. Guessing
+  # that an unrecognised status means the money moved is the single most
+  # expensive default available here.
+  status_map:
+    originator:
+      COMPLETED: SUCCESS
+      SUCCESS: SUCCESS
+      SETTLED: SUCCESS
+      PENDING: PENDING
+      SUBMITTED: PENDING
+      IN_PROGRESS: PENDING
+      FAILED: FAILED
+      REJECTED: FAILED
+      CANCELLED: FAILED
+      REVERSED: REVERSED
+    lms:
+      BOOKED: SUCCESS
+      ACTIVE: SUCCESS
+      PENDING_BOOKING: PENDING
+      PENDING: PENDING
+      FAILED: FAILED
+      CANCELLED: FAILED
+      REVERSED: REVERSED
+      UNWOUND: REVERSED
+    bank:
+      SETTLED: SUCCESS
+      CLEARED: SUCCESS
+      IN_PROGRESS: PENDING
+      PENDING: PENDING
+      FAILED: FAILED
+      RETURNED: FAILED
+      BOUNCED: FAILED
+      REVERSED: REVERSED

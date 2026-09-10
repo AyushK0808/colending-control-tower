@@ -287,13 +287,13 @@ func applyFile(ctx context.Context, pool *pgxpool.Pool, f FilePlan, plan Plan,
 		if err := tx.QueryRow(ctx, `
 			INSERT INTO source_record (batch_key, partner_code, source_system, business_event_id, business_date,
 			                           event_time, amount, currency, source_status,
-			                           raw_location, raw_line, payload_hash, file_sha256,
+			                           raw_location, raw_line, payload_hash, fields, file_sha256,
 			                           ingest_status, ingested_at, ingest_run_id)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
 			RETURNING source_record_id`,
 			BatchKey(row.Partner, row.Source, row.Batch), row.Partner, row.Source, eventID, businessDate,
 			eventTime, amount, currency, sourceStatus,
-			row.RawLocation, row.Raw, row.PayloadHash, f.SHA256,
+			row.RawLocation, row.Raw, row.PayloadHash, row.Fields, f.SHA256,
 			status, now, runID).Scan(&recordID); err != nil {
 			return fmt.Errorf("ingest: writing %s: %w", row.RawLocation, err)
 		}

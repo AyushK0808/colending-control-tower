@@ -7,11 +7,12 @@ every break owned, every close decision supported by evidence.
 > wall-clock time. Ordering comes from stored fields and an explicit `ORDER BY`.
 > Time comes from the simulated clock.
 
-**Status: in build.** The audit chain, the operator directory, authentication,
-the UI shell, the deterministic generator and the ingestion path are working.
-Reconciliation, the exception queue and close control are not yet built — the
-navigation labels each unbuilt view with the milestone that delivers it, and
-`ctl` reports the same for every unimplemented command. See
+**Status: in build.** The audit chain, the operator directory,
+authentication, the UI shell, the deterministic generator, ingestion and the
+canonical model are working. Reconciliation, the exception queue and close
+control are not yet built — the navigation labels each unbuilt view with the
+milestone that delivers it, and `ctl` reports the same for every
+unimplemented command. See
 [docs/BUILD-PHASES.md](docs/BUILD-PHASES.md).
 
 ---
@@ -47,13 +48,15 @@ can be run from a clean clone. Nothing here is or resembles a real credential.
 ### Commands
 
 ```
-go run ./cmd/ctl version               build identity
-go run ./cmd/ctl doctor                check that configured dependencies are reachable
-go run ./cmd/ctl migrate               apply forward-only schema migrations
-go run ./cmd/ctl users seed --actor …  seed the operator directory
-go run ./cmd/ctl ingest --dir …        validate and ingest source feeds
-go run ./cmd/ctl verify chain          verify the audit hash chain
-go run ./cmd/ctl serve --addr :8080    serve the API and embedded UI
+go run ./cmd/ctl version                 build identity
+go run ./cmd/ctl doctor                  check that configured dependencies are reachable
+go run ./cmd/ctl migrate                 apply forward-only schema migrations
+go run ./cmd/ctl users seed --actor …    seed the operator directory
+go run ./cmd/ctl ingest --dir …          validate and ingest source feeds
+go run ./cmd/ctl canonicalize --actor …  normalise accepted records to the canonical model
+go run ./cmd/ctl trace --id …            retrieve the source line behind a canonical event
+go run ./cmd/ctl verify chain            verify the audit hash chain
+go run ./cmd/ctl serve --addr :8080      serve the API and embedded UI
 ```
 
 `go run ./cmd/ctl` with no arguments lists every command, including the ones not
@@ -218,6 +221,41 @@ The transport is an in-process queue by default and a Redis Stream with a
 single draining consumer when `REDIS_ENABLED=true`. It carries work items, not
 decisions: every read that decides an outcome has its own `ORDER BY`, so
 swapping transports cannot change a rupee.
+
+### Canonical model
+
+Every accepted source record normalises to exactly one canonical event — the
+only shape matching, the control equation and the exception queue ever read.
+A partner-specific quirk never leaks past this boundary.
+
+```bash
+go run ./cmd/ctl canonicalize --actor priya.ops
+go run ./cmd/ctl trace --id <canonical_id>       # retrieve the untouched source line behind it
+```
+
+- **Status never defaults to success.** Three source vocabularies map onto
+  `SUCCESS | PENDING | FAILED | REVERSED` through a table in the active
+  ruleset; `source_status` is kept verbatim beside it. A status the ruleset
+  does not recognise becomes a fifth value, `UNKNOWN`, and raises a finding —
+  it never falls through to `SUCCESS`. Assuming an unrecognised status means
+  the money moved is the single most expensive default available here.
+- **The customer surrogate is derived, never received** (delta D7 — no
+  source contract requires a customer identifier at all). Its inputs are a
+  ruleset value, not a code constant, so the assumption is versioned and a
+  reviewer who disagrees with it can supply a different key. A record missing
+  any component of the key gets no surrogate at all, never one derived from a
+  partial key — see [docs/ASSUMPTIONS.md](docs/ASSUMPTIONS.md).
+- **Lineage is a round trip, not a claim.** `canonical_id` is derived from
+  `(partner, source, raw_location, payload_hash)`, never allocated, so
+  re-canonicalising the same record twice produces the same id — which is
+  what lets `ctl trace` retrieve the exact untouched source line behind any
+  canonical row, and what M5's `verify full` will rely on to rebuild state
+  from zero and compare hashes.
+- **Canonicalisation is idempotent and its own step.** Re-running it over an
+  unchanged set of source records writes nothing new — no new canonical
+  events, no new audit rows. Re-normalising under a *different*, corrected
+  ruleset is deliberately not a side effect of running it twice; that is a
+  new decision about existing records and will get its own audited path.
 
 ---
 

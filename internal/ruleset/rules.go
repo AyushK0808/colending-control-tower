@@ -21,6 +21,25 @@ import (
 type Rules struct {
 	Name           string         `json:"name"`
 	Reconciliation Reconciliation `json:"reconciliation"`
+	Canonical      Canonical      `json:"canonical"`
+}
+
+// Canonical carries the decisions that turn a source record into a canonical
+// event: how a customer surrogate is derived when no source supplies one, and
+// how each source's status vocabulary maps onto the canonical one.
+//
+// Both are here rather than in code because both are assumptions about
+// somebody else's data. An assumption that can regroup records or change
+// whether money is counted as moved is a versioned decision, and the hash of
+// this file is what every canonical row is stamped with.
+type Canonical struct {
+	// CustomerKeyFields names the canonical fields concatenated to derive the
+	// surrogate. A record missing any of them gets no surrogate at all —
+	// never one derived from a partial key, which would silently merge
+	// unrelated customers.
+	CustomerKeyFields []string `json:"customer_key_fields"`
+	// StatusMap is source system -> source status -> canonical status.
+	StatusMap map[string]map[string]string `json:"status_map"`
 }
 
 // Reconciliation carries the values that decide which business date a record
@@ -102,6 +121,21 @@ func decodeRules(canonical []byte, source string) (Rules, error) {
 	}
 	if r.Reconciliation.GraceMinutes < 0 {
 		return Rules{}, fmt.Errorf("ruleset: reconciliation.grace_minutes must not be negative")
+	}
+	if len(r.Canonical.CustomerKeyFields) == 0 {
+		return Rules{}, fmt.Errorf("ruleset: canonical.customer_key_fields is required — " +
+			"brief §5 requires a customer surrogate and no source contract supplies one, " +
+			"so the derivation inputs must be stated explicitly")
+	}
+	for source, m := range r.Canonical.StatusMap {
+		for from, to := range m {
+			switch to {
+			case "SUCCESS", "PENDING", "FAILED", "REVERSED":
+			default:
+				return Rules{}, fmt.Errorf("ruleset: canonical.status_map.%s maps %q to %q, "+
+					"which is not one of SUCCESS, PENDING, FAILED, REVERSED", source, from, to)
+			}
+		}
 	}
 	return r, nil
 }
