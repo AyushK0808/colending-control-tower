@@ -17,6 +17,7 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -32,7 +33,7 @@ const (
 	AIProviderNull AIProvider = "null"
 	// AIProviderOllama is a local model. Zero cost, no API key: the path a
 	// reviewer can run without a paid service.
-	AIProviderOllama AIProvider = "ollama"
+	AIProviderOllama     AIProvider = "ollama"
 	AIProviderOpenRouter AIProvider = "openrouter"
 	AIProviderGroq       AIProvider = "groq"
 )
@@ -73,17 +74,17 @@ func (e Env) AIEnabled() bool { return e.AIProvider != AIProviderNull && e.AIPro
 // unset variables from .env. Real environment variables always win, so a
 // committed .env can never silently override an operator's explicit choice.
 func Load() (Env, error) {
-	if err := loadDotEnv(".env"); err != nil {
+	if err := loadDotEnv(findDotEnv()); err != nil {
 		return Env{}, err
 	}
 
 	e := Env{
-		DatabaseURL:  getenv("DATABASE_URL", "postgres://colending:colending@localhost:5432/colending?sslmode=disable"),
-		RedisURL:     getenv("REDIS_URL", "redis://localhost:6379/0"),
-		AIProvider:   AIProvider(strings.ToLower(getenv("AI_PROVIDER", string(AIProviderNull)))),
-		AIModel:      getenv("AI_MODEL", ""),
-		AIAPIKey:     getenv("AI_API_KEY", ""),
-		AIBaseURL:    getenv("AI_BASE_URL", ""),
+		DatabaseURL:   getenv("DATABASE_URL", "postgres://colending:colending@localhost:5432/colending?sslmode=disable"),
+		RedisURL:      getenv("REDIS_URL", "redis://localhost:6379/0"),
+		AIProvider:    AIProvider(strings.ToLower(getenv("AI_PROVIDER", string(AIProviderNull)))),
+		AIModel:       getenv("AI_MODEL", ""),
+		AIAPIKey:      getenv("AI_API_KEY", ""),
+		AIBaseURL:     getenv("AI_BASE_URL", ""),
 		HTTPAddr:      getenv("HTTP_ADDR", ":8080"),
 		LogLevel:      strings.ToLower(getenv("LOG_LEVEL", "info")),
 		LogFormat:     strings.ToLower(getenv("LOG_FORMAT", "json")),
@@ -151,6 +152,36 @@ func redactURLPassword(raw string) string {
 		return raw
 	}
 	return raw[:scheme+3] + creds[:colon] + ":[redacted]" + raw[at:]
+}
+
+// findDotEnv locates .env by walking up from the working directory, stopping
+// at the module root.
+//
+// It walks rather than looking only in the working directory because tests
+// run with their package directory as the working directory, and `ctl` is
+// usefully runnable from a subdirectory. The walk is bounded by go.mod so it
+// can never reach outside the repository and pick up an unrelated file: a
+// stray .env from a parent directory silently redirecting DATABASE_URL is
+// precisely the sort of ambient state this system is built to avoid.
+func findDotEnv() string {
+	dir, err := os.Getwd()
+	if err != nil {
+		return ".env"
+	}
+	for {
+		candidate := filepath.Join(dir, ".env")
+		if _, err := os.Stat(candidate); err == nil {
+			return candidate
+		}
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return candidate // module root reached; a missing file is not an error
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ".env"
+		}
+		dir = parent
+	}
 }
 
 // loadDotEnv seeds unset variables from a dotenv file. A missing file is not an

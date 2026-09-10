@@ -7,11 +7,12 @@ every break owned, every close decision supported by evidence.
 > wall-clock time. Ordering comes from stored fields and an explicit `ORDER BY`.
 > Time comes from the simulated clock.
 
-**Status: in build.** The audit chain, the operator directory, authentication
-and the UI shell are working. Generation, ingestion, reconciliation, the
-exception queue and close control are not yet built — the navigation labels each
-unbuilt view with the milestone that delivers it, and `ctl` reports the same for
-every unimplemented command. See [docs/BUILD-PHASES.md](docs/BUILD-PHASES.md).
+**Status: in build.** The audit chain, the operator directory, authentication,
+the UI shell, the deterministic generator and the ingestion path are working.
+Reconciliation, the exception queue and close control are not yet built — the
+navigation labels each unbuilt view with the milestone that delivers it, and
+`ctl` reports the same for every unimplemented command. See
+[docs/BUILD-PHASES.md](docs/BUILD-PHASES.md).
 
 ---
 
@@ -50,6 +51,7 @@ go run ./cmd/ctl version               build identity
 go run ./cmd/ctl doctor                check that configured dependencies are reachable
 go run ./cmd/ctl migrate               apply forward-only schema migrations
 go run ./cmd/ctl users seed --actor …  seed the operator directory
+go run ./cmd/ctl ingest --dir …        validate and ingest source feeds
 go run ./cmd/ctl verify chain          verify the audit hash chain
 go run ./cmd/ctl serve --addr :8080    serve the API and embedded UI
 ```
@@ -168,6 +170,55 @@ The seed **refuses a file with fewer than two enabled approvers**. With one,
 every approval would necessarily be a self-approval, and segregation of duties
 would appear to pass only because nothing could ever be approved.
 
+### Ingestion
+
+Source feeds land as immutable records. Nothing is ever discarded: a row that
+breaches its contract is still written, with `ingest_status = 'quarantined'`
+and a reason code, because "we dropped it" is not an acceptable answer to
+"where did this rupee go".
+
+```bash
+go run ./cmd/gen  --config config/generator.seed-a.yaml --out data/seed-a --truth truth/seed-a
+go run ./cmd/ctl ingest --dir data/seed-a --dry-run      # decides everything, writes nothing
+go run ./cmd/ctl ingest --dir data/seed-a --actor priya.ops
+```
+
+Everything that decides an outcome — which rows are accepted, what each batch
+totals, which business event arrived twice — is a pure function of the file
+bytes, the partner contract and the ruleset window. `--dry-run` touches no
+database, no Redis and no clock, which is also why that whole layer is tested
+without them.
+
+**Three kinds of idempotency, three distinct keys**, and they behave
+differently on purpose:
+
+| Level | Key | Behaviour |
+|---|---|---|
+| Transport | `sha256` of the raw file bytes | Skipped: zero new records, one audit row. **Not** an exception — a redelivered file is a retry. |
+| Batch | `(partner, source, batch_id)` | Sealed once. Reconciliation refuses to run on an unsealed batch. |
+| Business event | `business_event_id` | **An exception.** Something upstream submitted twice, and only a person should decide whether that was a duplicate delivery or a duplicate disbursement. |
+
+Full detail, including the per-source field contracts and the format traps each
+partner's representation sets, is in [docs/CONTRACTS.md](docs/CONTRACTS.md).
+The short version:
+
+- **No `float64` anywhere in the amount path.** P003 sends amounts as a
+  float-looking token; parsed through `float64` it becomes
+  `125000.00000000001` and control totals drift by paise. `internal/money`
+  parses the token as a decimal string into integer paise, and its tests
+  demonstrate the drift that would otherwise happen.
+- **The cut-off boundary is tested at 17:59, 18:00 and 18:01 for all three
+  timestamp representations.** Epoch millis read in UTC, or naive-local
+  timestamps parsed as UTC, both file records on the wrong business date.
+- **A truncated file is rejected whole**, and no batch it would have
+  contributed to is sealed. A partial final row is indistinguishable from a
+  complete short one.
+
+The transport is an in-process queue by default and a Redis Stream with a
+single draining consumer when `REDIS_ENABLED=true`. It carries work items, not
+decisions: every read that decides an outcome has its own `ORDER BY`, so
+swapping transports cannot change a rupee.
+
 ---
 
 ## Design notes
@@ -190,12 +241,15 @@ When the control equation balances, there is no orange anywhere on screen.
 
 ## Known limitations
 
-- Reconciliation, ingestion, the generator, the exception queue and close
-  control are not built yet. Views for them are visible but disabled, labelled
-  with their milestone.
+- Reconciliation, the exception queue and close control are not built yet.
+  Views for them are visible but disabled, labelled with their milestone.
+- **P003 declares no control totals.** Nine of seed A's twenty-seven batches
+  therefore cannot be balanced against anything. They are recorded as
+  `control_total_assertable = false` with a null verdict, and a database
+  constraint makes it impossible to record them as balanced. This is a real
+  gap in what can be asserted about that feed, not a check that passes.
 - The login throttle is in-process, which is the right scope for one binary and
   the wrong scope for several.
-- No database-backed integration tests yet; the current suite is unit-level.
 - Session role is carried in the token, so a role change takes effect at expiry
   rather than immediately. A session table would reverse that trade if
   revocation mattered more.

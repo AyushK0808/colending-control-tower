@@ -1,0 +1,50 @@
+# Partner ingestion contracts.
+#
+# This file states what each partner *sends*: which files, in which encoding,
+# with amounts and timestamps in which representation. It does not state what
+# we *decide* — that is the ruleset (config/ruleset.*.yaml), and the two are
+# deliberately separate mechanisms.
+#
+# It is nonetheless hashed and recorded on every ingest run, because reading
+# "125050" as rupees rather than paise is a hundred-fold error in a control
+# total. Anything that can change a rupee must be versioned, even when it is
+# a description of someone else's format rather than a rule of ours.
+#
+#   amount_format:
+#     rupee_decimal  "1250.50"   rupees with a decimal point
+#     paise_integer  "125050"    whole paise, no decimal point
+#     float_token    "1250.5"    looks like a float; parsed as an exact decimal
+#                                string and never through float64
+#   time_format:
+#     rfc3339_offset "2026-09-14T11:30:00+05:30"   explicit offset
+#     epoch_millis   "1789...";  an absolute instant, always UTC
+#     naive_local    "2026-09-14 11:30:00"          no offset; the partner's
+#                                                   local zone is implied and
+#                                                   must be stated here
+
+version: 1
+
+partners:
+  - code: P001
+    name: Aurum Capital
+    timezone: Asia/Kolkata
+    amount_format: rupee_decimal
+    time_format: rfc3339_offset
+    declares_control_totals: true
+
+  - code: P002
+    name: Bhima Finserv
+    timezone: Asia/Kolkata
+    amount_format: paise_integer
+    time_format: epoch_millis
+    declares_control_totals: true
+
+  # P003 declares no control totals at all. This is a real contract gap, not
+  # an oversight in this file: its batches are recorded as
+  # control_total_assertable = false and are never reported as balanced.
+  - code: P003
+    name: Chola Bridge
+    timezone: Asia/Kolkata
+    amount_format: float_token
+    time_format: naive_local
+    declares_control_totals: false

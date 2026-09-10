@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"sort"
 	"time"
+
+	"colending/internal/events"
 )
 
 // Result is everything one generation run produces, ready to be written to
@@ -172,7 +174,7 @@ type recordIDs struct {
 func deterministicIDs(inst Instruction) recordIDs {
 	base := inst.BusinessEventID
 	return recordIDs{
-		instructionID:  "INS-" + base,
+		instructionID:  events.InstructionRef(base),
 		internalLoanID: "ILN-" + base,
 		bookingID:      "BKG-" + base,
 		transactionRef: "TXN-" + base,

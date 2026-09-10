@@ -47,7 +47,7 @@ func commands() []command {
 
 		{name: "ruleset", args: "activate --file <yaml> --actor <user>", summary: "hash and activate a ruleset version", run: runRuleset},
 		{name: "clock", args: "set --to <rfc3339>|advance --by <duration> --actor <user>", summary: "move the simulated clock", run: runClock},
-		{name: "ingest", args: "--dir <path>", summary: "validate and ingest source feeds", milestone: "M3"},
+		{name: "ingest", args: "--dir <path> --actor <user>", summary: "validate and ingest source feeds", run: runIngest},
 		{name: "reconcile", args: "--business-date <date>", summary: "run the deterministic reconciliation", milestone: "M5"},
 		{name: "close", args: "--business-date <date>", summary: "produce a reproducible close-or-hold decision", milestone: "M6"},
 		{name: "evaluate", args: "--truth <dir> --out <dir>", summary: "score results against generator ground truth", milestone: "M8"},

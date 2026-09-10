@@ -37,7 +37,14 @@ func GeneratePopulation(cfg Config, streams Streams) ([]Instruction, error) {
 
 	for i := 0; i < n; i++ {
 		partner := cfg.Partners[i%len(cfg.Partners)]
-		date := cfg.BusinessDates[i%len(cfg.BusinessDates)]
+		// The date advances only once the partner cycle has come round, so
+		// partner and business date are independent. Indexing both by i
+		// correlates them perfectly whenever the two counts share a factor —
+		// with three partners and three dates every partner would trade on
+		// exactly one day, which quietly makes a (partner, business_date)
+		// partition the same thing as a partner partition and would let the
+		// M5 matcher look far better than it is.
+		date := cfg.BusinessDates[(i/len(cfg.Partners))%len(cfg.BusinessDates)]
 
 		var ref string
 		for {
