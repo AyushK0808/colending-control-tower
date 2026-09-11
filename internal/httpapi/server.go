@@ -89,6 +89,12 @@ func New(pool *pgxpool.Pool, users *authz.PostgresProvider, tokens *authz.TokenI
 	mux.HandleFunc("GET /api/exceptions/clusters", s.requirePermission(authz.PermRead, s.handleExceptionClusters))
 	mux.HandleFunc("GET /api/exceptions/{id}/narrative", s.requirePermission(authz.PermRead, s.handleExceptionNarrative))
 
+	// Prioritisation and portfolio insight (M13). Reads only; the model is
+	// re-read from config/priority.yaml on every request.
+	mux.HandleFunc("GET /api/exceptions/ranked", s.requirePermission(authz.PermRead, s.handleExceptionsRanked))
+	mux.HandleFunc("GET /api/exceptions/compare", s.requirePermission(authz.PermRead, s.handleExceptionCompare))
+	mux.HandleFunc("GET /api/trends/partners", s.requirePermission(authz.PermRead, s.handlePartnerTrends))
+
 	// Ledger, batches and the evaluation scorecard — read surface, available
 	// to every authenticated role.
 	mux.HandleFunc("GET /api/ledger", s.requirePermission(authz.PermRead, s.handleLedger))

@@ -196,6 +196,54 @@ export interface ClusterSet {
   detail?: string;
 }
 
+export interface PriorityFactor {
+  name: string;
+  raw: string;
+  scaled: number;
+  weight: number;
+  contribution: number;
+}
+
+export interface PriorityExplanation {
+  exception_id: string;
+  score: number;
+  share: number;
+  factors: PriorityFactor[];
+  config_hash: string;
+}
+
+export interface RankedException extends ExceptionRecord {
+  Ranking: PriorityExplanation;
+}
+
+export interface PriorityModel {
+  name: string;
+  config_hash: string;
+  weights: Record<string, number>;
+  max_score: number;
+  factors: string[];
+}
+
+export interface PriorityComparison {
+  above: string;
+  below: string;
+  delta: number;
+  by_factor: { name: string; above_raw: string; below_raw: string; contribution: number }[];
+  config_hash: string;
+  summary: string;
+}
+
+export interface PartnerTrend {
+  partner_code: string;
+  total: number;
+  open: number;
+  total_inr: string;
+  open_inr: string;
+  by_classification: { classification: string; total: number; open: number; inr: string }[];
+  by_business_date: { business_date: string; count: number; inr: string }[];
+  repeat_classifications: string[];
+}
+
 export class ApiError extends Error {
   readonly status: number;
   constructor(status: number, message: string) {
@@ -277,6 +325,20 @@ export const api = {
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return request<{ exceptions: ExceptionRecord[] }>(`/api/exceptions${suffix}`);
   },
+
+  exceptionsRanked: (filter?: { status?: string; classification?: string; business_date?: string }) => {
+    const qs = new URLSearchParams();
+    if (filter?.status) qs.set("status", filter.status);
+    if (filter?.classification) qs.set("classification", filter.classification);
+    if (filter?.business_date) qs.set("business_date", filter.business_date);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return request<{ exceptions: RankedException[]; model: PriorityModel }>(`/api/exceptions/ranked${suffix}`);
+  },
+
+  exceptionCompare: (a: string, b: string) =>
+    request<PriorityComparison>(`/api/exceptions/compare?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`),
+
+  partnerTrends: () => request<{ partners: PartnerTrend[] }>("/api/trends/partners"),
 
   exceptionDetail: (id: string) => request<ExceptionDetail>(`/api/exceptions/${encodeURIComponent(id)}`),
 

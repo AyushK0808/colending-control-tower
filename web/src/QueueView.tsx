@@ -8,8 +8,10 @@ import {
   type AIStatus,
   type ClusterSet,
   type ExceptionDetail,
-  type ExceptionRecord,
   type Narrative,
+  type PriorityComparison,
+  type PriorityModel,
+  type RankedException,
   type Session,
 } from "./api";
 
@@ -19,7 +21,8 @@ import {
  * value screen in this build alongside the detail panel below it.
  */
 export function QueueView({ session, onOpenExceptionsChanged }: { session: Session; onOpenExceptionsChanged?: () => void }) {
-  const [exceptions, setExceptions] = useState<ExceptionRecord[] | null>(null);
+  const [exceptions, setExceptions] = useState<RankedException[] | null>(null);
+  const [model, setModel] = useState<PriorityModel | null>(null);
   const [status, setStatus] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
@@ -31,7 +34,9 @@ export function QueueView({ session, onOpenExceptionsChanged }: { session: Sessi
 
   const load = useCallback(async () => {
     try {
-      setExceptions((await api.exceptions(status ? { status } : undefined)).exceptions);
+      const r = await api.exceptionsRanked(status ? { status } : undefined);
+      setExceptions(r.exceptions);
+      setModel(r.model);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "could not read the exception queue");
     }
@@ -52,7 +57,16 @@ export function QueueView({ session, onOpenExceptionsChanged }: { session: Sessi
       <p className="page-lede">
         Every unresolved record and control-total break, owned, prioritised, and carrying the
         evidence and rule that produced it. Nothing here disappears from a total by being shown
-        here — see the Ledger.
+        here — see the Ledger. Order is the six-factor priority model in{" "}
+        <code>config/priority.yaml</code>
+        {model && (
+          <>
+            {" "}
+            (<span className="mono">{model.config_hash.slice(0, 12)}</span>; weights{" "}
+            {model.factors.map((f) => `${f} ${model.weights[f]}`).join(", ")})
+          </>
+        )}
+        ; change a weight there and the order changes on the next load.
       </p>
 
       {error && (
@@ -83,10 +97,12 @@ export function QueueView({ session, onOpenExceptionsChanged }: { session: Sessi
             <table>
               <thead>
                 <tr>
+                  <th className="num">#</th>
+                  <th className="num">score</th>
                   <th>classification</th>
                   <th>partner</th>
                   <th className="num">amount</th>
-                  <th>priority</th>
+                  <th>band</th>
                   <th>status</th>
                   <th>owner</th>
                   <th>cause</th>
@@ -94,13 +110,17 @@ export function QueueView({ session, onOpenExceptionsChanged }: { session: Sessi
                 </tr>
               </thead>
               <tbody>
-                {exceptions?.map((e) => (
+                {exceptions?.map((e, i) => (
                   <tr
                     key={e.ExceptionID}
                     className={selected === e.ExceptionID ? "expanded" : undefined}
                     onClick={() => setSelected(selected === e.ExceptionID ? null : e.ExceptionID)}
                     style={{ cursor: "pointer" }}
                   >
+                    <td className="num mono dim">{i + 1}</td>
+                    <td className="num mono" title={e.Ranking.factors.map((f) => `${f.name} ${f.contribution.toFixed(3)}`).join("\n")}>
+                      {e.Ranking.score.toFixed(3)}
+                    </td>
                     <td className="mono">{e.Classification}</td>
                     <td className="mono">{e.PartnerCode}</td>
                     <td className="num mono">{formatINR(Number(e.Amount))}</td>
@@ -119,7 +139,7 @@ export function QueueView({ session, onOpenExceptionsChanged }: { session: Sessi
                 ))}
                 {exceptions?.length === 0 && (
                   <tr>
-                    <td colSpan={8} className="dim">
+                    <td colSpan={10} className="dim">
                       No exceptions match. Run <code>ctl exceptions sync --actor you</code>.
                     </td>
                   </tr>
@@ -132,7 +152,19 @@ export function QueueView({ session, onOpenExceptionsChanged }: { session: Sessi
 
       <ThemesPanel ai={ai} onPick={(id) => setSelected(id)} />
 
-      {selected && <ExceptionDetailPanel id={selected} session={session} onChanged={refreshAll} ai={ai} />}
+      {selected && (
+        <ExceptionDetailPanel
+          id={selected}
+          session={session}
+          onChanged={refreshAll}
+          ai={ai}
+          ranked={exceptions?.find((e) => e.ExceptionID === selected) ?? null}
+          above={(() => {
+            const i = exceptions?.findIndex((e) => e.ExceptionID === selected) ?? -1;
+            return i > 0 ? (exceptions?.[i - 1]?.ExceptionID ?? null) : null;
+          })()}
+        />
+      )}
     </>
   );
 }
@@ -309,16 +341,102 @@ function NarrativePanel({ id, ai }: { id: string; ai: AIStatus | null }) {
   );
 }
 
+/**
+ * The priority breakdown, brief §7: every factor's raw observation, its
+ * scaling, its weight, and its contribution — and, for any row but the
+ * first, why the row above it is above it.
+ */
+function PriorityPanel({ ranked, above }: { ranked: RankedException | null; above: string | null }) {
+  const [cmp, setCmp] = useState<PriorityComparison | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setCmp(null);
+    setError(null);
+  }, [ranked?.ExceptionID, above]);
+
+  if (!ranked) return null;
+  const r = ranked.Ranking;
+
+  const compare = async () => {
+    if (!above) return;
+    try {
+      setCmp(await api.exceptionCompare(above, ranked.ExceptionID));
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "could not compare");
+    }
+  };
+
+  return (
+    <>
+      <h3>
+        Priority {r.score.toFixed(4)} <span className="dim small">({(r.share * 100).toFixed(0)}% of the maximum reachable)</span>
+      </h3>
+      <div className="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>factor</th>
+              <th>observed</th>
+              <th className="num">scaled</th>
+              <th className="num">weight</th>
+              <th className="num">contribution</th>
+            </tr>
+          </thead>
+          <tbody>
+            {r.factors.map((f) => (
+              <tr key={f.name}>
+                <td className="mono">{f.name}</td>
+                <td className="small">{f.raw}</td>
+                <td className="num mono">{f.scaled.toFixed(3)}</td>
+                <td className="num mono">{f.weight.toFixed(2)}</td>
+                <td className="num mono">{f.contribution.toFixed(4)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {above && !cmp && (
+        <button onClick={compare} style={{ marginTop: 8 }}>
+          Why is the row above this one?
+        </button>
+      )}
+      {error && (
+        <div className="notice error" role="alert">
+          {error}
+        </div>
+      )}
+      {cmp && (
+        <div className="notice">
+          <p>{cmp.summary}</p>
+          <ul className="small">
+            {cmp.by_factor.map((d) => (
+              <li key={d.name} className="mono">
+                {d.name}: {d.contribution >= 0 ? "+" : ""}
+                {d.contribution.toFixed(4)} <span className="dim">({d.above_raw} vs {d.below_raw})</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </>
+  );
+}
+
 function ExceptionDetailPanel({
   id,
   session,
   onChanged,
   ai,
+  ranked,
+  above,
 }: {
   id: string;
   session: Session;
   onChanged: () => void;
   ai: AIStatus | null;
+  ranked: RankedException | null;
+  above: string | null;
 }) {
   const [detail, setDetail] = useState<ExceptionDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -430,6 +548,8 @@ function ExceptionDetailPanel({
           <b>Overridable</b>: {ex.Overridable ? "yes" : "NO — close remains blocked (brief §7 ownership table)"}
         </p>
         <pre className="mono small">{JSON.stringify(ex.Evidence, null, 2)}</pre>
+
+        <PriorityPanel ranked={ranked} above={above} />
 
         <NarrativePanel id={id} ai={ai} />
 

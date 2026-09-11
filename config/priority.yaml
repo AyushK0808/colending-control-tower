@@ -1,0 +1,74 @@
+# Prioritisation model — brief §7 "Prioritisation and portfolio insight",
+# Phase 2 (M13).
+#
+# The queue is ordered by a transparent weighted sum over exactly the six
+# factors the brief names. Every factor is scaled into [0,1] by a rule stated
+# here, multiplied by its weight, and the per-factor contributions are shown
+# beside every row — so "why is this one above that one" is always a
+# subtraction of two visible numbers, never a judgement call.
+#
+# This file is hashed like every other file that decides an outcome and the
+# hash is returned with every ranked list, so a queue order is reproducible
+# from exactly the weights that produced it. Changing a weight here reorders
+# the queue on the next read, with no code change — that is the exit gate.
+#
+# Nothing here changes a rupee, a state, or a close decision. Priority is
+# the order people work in, not what the numbers are.
+
+name: priority-baseline
+
+# Weights over the six factors. They need not sum to 1; the score is
+# reported both raw and as a share of the maximum reachable, so the display
+# stays comparable if a weight is changed.
+weights:
+  value: 0.30                 # INR exposure
+  age: 0.15                   # time outstanding vs the SLA
+  customer_impact: 0.15       # could a borrower be double-charged, under-credited, or shown a wrong status
+  close_dependency: 0.20      # does this hold a business date from closing, and can that be overridden
+  recurrence: 0.10            # how many times this partner has produced this class
+  regulatory_relevance: 0.10  # does this class bear on a regulatory or contractual reporting obligation
+
+# Scaling rules. Each factor's raw value is mapped into [0,1] by these.
+scales:
+  # value = min(1, |amount| / value_cap_inr).
+  value_cap_inr: "1000000.00"
+  # age = min(1, age_hours / age_cap_hours); an exception past its SLA is
+  # additionally floored at sla_breach_floor so a breach never ranks below
+  # a young high-value item on age alone.
+  age_cap_hours: 72
+  sla_breach_floor: 0.75
+  # recurrence = min(1, (n - 1) / recurrence_cap) where n is the number of
+  # exceptions this partner has produced in this classification, all time,
+  # any status. The first occurrence scores 0: it is not yet a pattern.
+  recurrence_cap: 10
+  # close_dependency: an exception in a blocking status that cannot be
+  # overridden holds the date absolutely; one that can be overridden holds
+  # it conditionally; one already resolved or overridden holds nothing.
+  close_dependency_non_overridable: 1.0
+  close_dependency_overridable: 0.5
+  close_dependency_released: 0.0
+
+# customer_impact per classification, in [0,1]. Stated, not derived: this is
+# a judgement about which breaks reach a borrower, and it should be argued
+# about in a file a reviewer can read.
+customer_impact:
+  duplicate_business_event: 1.0            # a borrower may be debited or disbursed twice
+  status_mismatch: 0.8                     # a borrower may be told a payment failed when it succeeded, or the reverse
+  amount_or_allocation_mismatch: 0.7       # a borrower may be under- or over-credited
+  orphan_reversal: 0.6                     # money moved back with nothing to reverse against
+  missing_or_malformed_partner_event: 0.5  # a borrower's transaction is invisible on one side
+  unresolved_unclassified: 0.4
+  control_total_mismatch: 0.3              # a batch-level fact; the borrower effect, if any, is inside it
+  schema_or_contract_breach: 0.2           # a partner integration problem, usually caught before any customer effect
+
+# regulatory_relevance per classification, in [0,1]. Which classes bear on
+# a reporting, reconciliation-attestation, or contractual obligation.
+regulatory_relevance:
+  control_total_mismatch: 1.0              # a batch that does not balance cannot be attested
+  duplicate_business_event: 0.8            # duplicate disbursement is a reportable operational incident
+  orphan_reversal: 0.7                     # an unexplained reversal is an audit finding
+  amount_or_allocation_mismatch: 0.6       # co-lending share allocation is contractually specified
+  status_mismatch: 0.5
+  schema_or_contract_breach: 0.4           # a contract breach by the partner, documented
+  missing_or_malformed_partner_event: 0.4
+  unresolved_unclassified: 0.3

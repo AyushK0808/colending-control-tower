@@ -16,11 +16,11 @@ metrics, the evaluation harness (scorecard against generator ground truth,
 Seed A and Seed B), and the full operator UI (ledger, batches, exception
 queue, close, audit, metrics) are working — that is the brief's mandatory
 gate, M0 through M9. The Phase 2 stretch — architecture and scale design
-(M10), level 4 probable matching (M11), and AI-assisted root-cause narration
-and exception clustering behind a swappable, read-only model provider (M12)
-— is also in. Remaining Phase 2 work (the six-factor prioritisation model
-and partner trends) is unbuilt; `ctl` reports the milestone for every
-command that is not yet implemented. See
+(M10), level 4 probable matching (M11), AI-assisted root-cause narration
+and exception clustering behind a swappable, read-only model provider
+(M12), and the six-factor prioritisation model with partner trends (M13) —
+is also in. What remains is M14: the Seed C cold run, the honesty pass, and
+the demo. See
 [docs/BUILD-PHASES.md](docs/BUILD-PHASES.md) for the milestone plan,
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how Phase 1 fits together,
 and [docs/PHASE2-SCALE.md](docs/PHASE2-SCALE.md) for the 10M-events/day
@@ -72,8 +72,10 @@ go run ./cmd/ctl verify chain            verify the audit hash chain
 go run ./cmd/ctl verify full --actor …   recompute from zero, compare to live state
 go run ./cmd/ctl exceptions sync --actor …
                                           open owned exceptions for unresolved events and control-total breaks
-go run ./cmd/ctl exceptions list [--status …] [--classification …]
-                                          list the exception queue
+go run ./cmd/ctl exceptions list [--status …] [--classification …] [--explain]
+                                          list the exception queue in priority order, optionally with every factor
+go run ./cmd/ctl exceptions explain --a … --b …
+                                          why one exception ranks above another, factor by factor
 go run ./cmd/ctl exceptions override --id … --actor … [--approver …] --reason …
                                           override an exception, enforcing segregation of duties
 go run ./cmd/ctl exceptions comment --id … --actor … --body …
@@ -84,14 +86,37 @@ go run ./cmd/ctl evaluate --truth … --out … [--seed …]
                                           score the live database against generator ground truth
 go run ./cmd/ctl proposals list|confirm --id … --actor …
                                           list and confirm M11 level-4 probable-match proposals
+go run ./cmd/ctl trends                  partner trends: who repeatedly creates exceptions, by class, over time
 go run ./cmd/ctl serve --addr :8080      serve the API and embedded UI
 ```
 
 The HTTP API adds `GET /api/ai/status`, `GET /api/exceptions/{id}/narrative`
-and `GET /api/exceptions/clusters` for M12; all three are reads.
+and `GET /api/exceptions/clusters` for M12, and `GET /api/exceptions/ranked`,
+`GET /api/exceptions/compare?a=&b=` and `GET /api/trends/partners` for M13.
+All are reads.
 
 `go run ./cmd/ctl` with no arguments lists every command, including the ones not
 yet implemented and the milestone that will deliver them.
+
+### Prioritisation
+
+The exception queue is ordered by a transparent weighted sum over the six
+factors brief §7 names — value, age, customer impact, close dependency,
+recurrence, regulatory relevance — with the weights, scaling caps and
+per-classification tables in [`config/priority.yaml`](config/priority.yaml).
+The file is hashed and the hash is returned beside every ranked list. Every
+row carries its per-factor breakdown, and any two rows can be explained
+relative to each other:
+
+```bash
+go run ./cmd/ctl exceptions list --explain
+go run ./cmd/ctl exceptions explain --a <id> --b <id>
+go run ./cmd/ctl trends
+```
+
+Change one weight in the file and the queue reorders on the next read — no
+restart, no code change. [docs/PRIORITY.md](docs/PRIORITY.md) has the
+scaling rules, the explanation format, and how the model behaves at scale.
 
 ### AI assistance (optional)
 
@@ -426,8 +451,6 @@ When the control equation balances, there is no orange anywhere on screen.
 
 ## Known limitations
 
-- The exception queue and close control are not built yet. Views for them
-  are visible but disabled, labelled with their milestone.
 - `ctl reconcile --business-date D` scopes the *report* to D; the candidate
   set it matches against is always every unresolved-or-pending canonical
   event, not just D's. Filtering the input by date would silently exclude a

@@ -6,9 +6,10 @@ import { BatchesView } from "./BatchesView";
 import { CloseView } from "./CloseView";
 import { MetricsView } from "./MetricsView";
 import { QueueView } from "./QueueView";
+import { TrendsView } from "./TrendsView";
 import { LedgerView, UsersView } from "./views";
 
-type ViewId = "ledger" | "batches" | "queue" | "close" | "audit" | "users" | "metrics";
+type ViewId = "ledger" | "batches" | "queue" | "close" | "trends" | "audit" | "users" | "metrics";
 
 interface NavEntry {
   id: ViewId;
@@ -28,6 +29,7 @@ const NAV: ReadonlyArray<{ group: string; items: NavEntry[] }> = [
       { id: "batches", label: "Batches" },
       { id: "queue", label: "Exception queue" },
       { id: "close", label: "Close" },
+      { id: "trends", label: "Partner trends" },
     ],
   },
   {
@@ -48,7 +50,7 @@ export function Shell({ session, onSignOut }: { session: Session; onSignOut: () 
       <header className="topbar">
         <div className="brand">
           <b>Co-lending Control Tower</b>
-          <span className="mono">phase 1 · in build</span>
+          <span className="mono">phase 1 gate · phase 2 stretch</span>
         </div>
 
         <div className="who">
@@ -86,6 +88,7 @@ export function Shell({ session, onSignOut }: { session: Session; onSignOut: () 
         {view === "batches" && <BatchesView />}
         {view === "queue" && <QueueView session={session} />}
         {view === "close" && <CloseView session={session} />}
+        {view === "trends" && <TrendsView />}
         {view === "metrics" && <MetricsView />}
       </main>
     </div>

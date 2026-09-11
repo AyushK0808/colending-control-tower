@@ -162,6 +162,7 @@ func TestKnownReadRoutesRespond(t *testing.T) {
 	for _, path := range []string{
 		"/api/auth/me", "/api/users", "/api/audit", "/api/audit/verify",
 		"/api/exceptions", "/api/ledger", "/api/batches",
+		"/api/exceptions/ranked", "/api/trends/partners", "/api/ai/status", "/api/exceptions/clusters",
 	} {
 		req, err := http.NewRequest(http.MethodGet, ts.URL+path, nil)
 		if err != nil {
@@ -175,6 +176,9 @@ func TestKnownReadRoutesRespond(t *testing.T) {
 		resp.Body.Close()
 		if resp.StatusCode == http.StatusNotFound {
 			t.Errorf("GET %s: 404 — expected this route to exist", path)
+		}
+		if resp.StatusCode >= 500 {
+			t.Errorf("GET %s: %d — a read route must not fail on an empty database", path, resp.StatusCode)
 		}
 	}
 }

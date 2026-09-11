@@ -154,6 +154,35 @@ func redactURLPassword(raw string) string {
 	return raw[:scheme+3] + creds[:colon] + ":[redacted]" + raw[at:]
 }
 
+// Path resolves a repository-relative path (config/priority.yaml,
+// reports/run-metrics.json) against the module root, found by walking up
+// from the working directory to go.mod — the same walk findDotEnv does, for
+// the same reason: `ctl` is usefully runnable from a subdirectory, tests run
+// with their package directory as the working directory, and a config file
+// that is only found from one directory is a config file that will be
+// missed under pressure. If no go.mod is found the path is returned as
+// given, so a deployed binary outside the repository still reads relative
+// to wherever it was started.
+func Path(rel string) string {
+	if filepath.IsAbs(rel) {
+		return rel
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		return rel
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return filepath.Join(dir, rel)
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return rel
+		}
+		dir = parent
+	}
+}
+
 // findDotEnv locates .env by walking up from the working directory, stopping
 // at the module root.
 //

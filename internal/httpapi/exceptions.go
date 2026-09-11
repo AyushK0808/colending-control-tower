@@ -10,6 +10,7 @@ import (
 	"colending/internal/audit"
 	"colending/internal/authz"
 	"colending/internal/clock"
+	"colending/internal/config"
 	"colending/internal/exception"
 	"colending/internal/ruleset"
 )
@@ -123,7 +124,7 @@ func (s *Server) handleExceptionOverride(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	policy, err := exception.LoadClosePolicy("config/close-policy.yaml")
+	policy, err := exception.LoadClosePolicy(config.Path("config/close-policy.yaml"))
 	if err != nil {
 		s.log.Error("loading close policy", "error", err)
 		writeError(w, http.StatusInternalServerError, "close policy is unavailable")
@@ -182,7 +183,7 @@ func (s *Server) handleClose(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	policy, err := exception.LoadClosePolicy("config/close-policy.yaml")
+	policy, err := exception.LoadClosePolicy(config.Path("config/close-policy.yaml"))
 	if err != nil {
 		s.log.Error("loading close policy", "error", err)
 		writeError(w, http.StatusInternalServerError, "close policy is unavailable")

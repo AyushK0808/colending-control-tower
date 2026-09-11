@@ -2,7 +2,7 @@
 
 Trade-offs made, alternatives rejected, and what would come next — brief
 §10's stretch-submission requirement. Ordered roughly by when each decision
-landed (M0 → M12), not by importance.
+landed (M0 → M13), not by importance.
 
 ## Trade-offs and rejected alternatives
 
@@ -103,23 +103,46 @@ into `cause`. A model's confidence number is its own opinion of itself, and
 the brief's separation rule is that Phase 2 output must be visibly separate
 from Phase 1 output, which a merged field would violate.
 
+**Priority is computed on read from the config file, not stored (M13).**
+`ListRanked` re-reads `config/priority.yaml` on every request and scores
+the whole matching set in memory before applying any limit. Rejected: a
+stored `priority_score` column updated at sync time. At Phase 1 volume the
+read-time cost is nil, and the brief's exit gate — change a weight, the
+queue reorders, no code change — is then true on the very next page load
+with no re-score job and nothing to get stale. The trade is deliberate and
+bounded: [PRIORITY.md](PRIORITY.md) names the point at which this flips
+(materialise the score, keep recurrence as a counter, re-rank age on the
+clock) and why nothing about the model changes when it does.
+
+**A linear model with six weights, and the refusal to learn them (M13).**
+The prioritisation model is a weighted sum. Rejected: fitting the weights
+from operator behaviour (which exceptions were resolved first), or any
+non-linear model. A learned priority encodes the team's habits — including
+leaving hard items for last — and stops being explainable as a table a
+reviewer can read and argue with. Brief §7 says transparent and
+configurable; that constrains the model class, not just the display. The
+per-classification `customer_impact` and `regulatory_relevance` tables are
+stated judgements in the file for the same reason: code that derived the
+same numbers would be the same judgement, less visibly.
+
+**Partner trends are a GROUP BY, not an analysis (M13).** `PartnerTrends`
+is one aggregate query and a fold, and the DB test asserts its series sum
+back to the queue exactly. Rejected: a trend model (moving averages,
+anomaly detection on the series). The question brief §2 asks —
+"which partner repeatedly creates exceptions" — is answered by counting,
+and a count that reconciles to the queue is worth more to a partner
+conversation than a smoothed line that does not.
+
 ## What would be built next (in priority order)
 
-1. **Prioritisation model + partner trends (M13, brief §7 Phase 2)** —
-   value, age, customer impact, close dependency, recurrence, regulatory
-   relevance, weights in config, an explanation per exception relative to
-   its neighbours, and partner-level trends by class over time above the
-   current priority-band heuristic (`internal/exception.priorityFor`).
-   M12's deterministic clustering already groups on the same
-   `(partner, classification)` axis the trend view will aggregate on.
-2. **Per-partition audit chains + daily Merkle root** — specified in
+1. **Per-partition audit chains + daily Merkle root** — specified in
    [PHASE2-SCALE.md](PHASE2-SCALE.md); the first thing to build once a real
    multi-tenant workload exists to validate the partition boundary against.
-3. **A real second approver-selection UX** — the override flow today accepts
+2. **A real second approver-selection UX** — the override flow today accepts
    an approver's `user_id` as a text field; a picker constrained to identities
    holding the approve permission (excluding the acting operator) would close
    the last rough edge in the segregation-of-duties flow.
-4. **A UI surface for level-4 proposals** — `ctl proposals list|confirm`
+3. **A UI surface for level-4 proposals** — `ctl proposals list|confirm`
    is the only path today; an approver-gated screen would let the confirm
    flow be demonstrated without a terminal.
 

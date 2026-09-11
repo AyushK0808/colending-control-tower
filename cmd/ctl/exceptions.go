@@ -13,19 +13,22 @@ import (
 	"colending/internal/config"
 	"colending/internal/exception"
 	"colending/internal/metrics"
+	"colending/internal/priority"
 	"colending/internal/ruleset"
 	"colending/internal/store"
 )
 
 func runExceptions(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: ctl exceptions sync --actor <user> | list [--status <s>] | override --id <id> --actor <user> [--approver <user>] --reason <text> | comment --id <id> --actor <user> --body <text>")
+		return errors.New("usage: ctl exceptions sync --actor <user> | list [--status <s>] [--explain] | explain --a <id> --b <id> | override --id <id> --actor <user> [--approver <user>] --reason <text> | comment --id <id> --actor <user> --body <text>")
 	}
 	switch args[0] {
 	case "sync":
 		return runExceptionsSync(ctx, args[1:])
 	case "list":
 		return runExceptionsList(ctx, args[1:])
+	case "explain":
+		return runExceptionsExplain(ctx, args[1:])
 	case "override":
 		return runExceptionsOverride(ctx, args[1:])
 	case "comment":
@@ -103,6 +106,8 @@ func runExceptionsList(ctx context.Context, args []string) error {
 	status := fs.String("status", "", "filter by status")
 	classification := fs.String("classification", "", "filter by classification")
 	businessDate := fs.String("business-date", "", "filter by business date (YYYY-MM-DD)")
+	explain := fs.Bool("explain", false, "print the per-factor priority breakdown under every row")
+	priorityFile := fs.String("priority", priority.DefaultPath, "priority model file")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -117,9 +122,22 @@ func runExceptionsList(ctx context.Context, args []string) error {
 	}
 	defer pool.Close()
 
-	list, err := exception.List(ctx, pool, exception.Filter{
+	cfg, err := priority.Load(*priorityFile)
+	if err != nil {
+		return err
+	}
+	policy, err := exception.LoadClosePolicy("config/close-policy.yaml")
+	if err != nil {
+		return err
+	}
+	now, err := clock.New(pool).Now(ctx)
+	if err != nil {
+		return err
+	}
+
+	list, err := exception.ListRanked(ctx, pool, exception.Filter{
 		Status: exception.Status(*status), Classification: exception.Classification(*classification), BusinessDate: *businessDate,
-	})
+	}, cfg, policy, now)
 	if err != nil {
 		return err
 	}
@@ -127,9 +145,107 @@ func runExceptionsList(ctx context.Context, args []string) error {
 		fmt.Println("no exceptions match")
 		return nil
 	}
-	for _, e := range list {
-		fmt.Printf("%s  %-30s  %-8s  %-6s  %s %s  owner=%s  overridable=%v\n",
-			e.ExceptionID, e.Classification, e.Status, e.Priority, e.Amount, e.Currency, e.Owner, e.Overridable)
+	fmt.Printf("priority model %s (%s), %d exception(s), highest first\n", cfg.Name, cfg.Hash[:12], len(list))
+	for i, e := range list {
+		fmt.Printf("%3d  %.4f  %s  %-34s  %-16s  %-6s  %s %s  owner=%s  overridable=%v\n",
+			i+1, e.Ranking.Score, e.ExceptionID, e.Classification, e.Status, e.Priority, e.Amount, e.Currency, e.Owner, e.Overridable)
+		if *explain {
+			for _, f := range e.Ranking.Factors {
+				fmt.Printf("           %-22s %.4f = %.2f × %.3f   (%s)\n", f.Name, f.Contribution, f.Weight, f.Scaled, f.Raw)
+			}
+		}
+	}
+	return nil
+}
+
+// runExceptionsExplain answers brief §7's "why this one is above that one".
+func runExceptionsExplain(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("exceptions explain", flag.ContinueOnError)
+	a := fs.String("a", "", "exception id expected to rank higher")
+	b := fs.String("b", "", "exception id to compare against")
+	priorityFile := fs.String("priority", priority.DefaultPath, "priority model file")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *a == "" || *b == "" {
+		return errors.New("--a and --b are required")
+	}
+
+	env, err := config.Load()
+	if err != nil {
+		return err
+	}
+	pool, err := store.Open(ctx, env.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	cfg, err := priority.Load(*priorityFile)
+	if err != nil {
+		return err
+	}
+	policy, err := exception.LoadClosePolicy("config/close-policy.yaml")
+	if err != nil {
+		return err
+	}
+	now, err := clock.New(pool).Now(ctx)
+	if err != nil {
+		return err
+	}
+	cmp, err := exception.Compare(ctx, pool, *a, *b, cfg, policy, now)
+	if err != nil {
+		return err
+	}
+	fmt.Println(cmp.Summary)
+	fmt.Printf("model %s (%s)\n", cfg.Name, cfg.Hash[:12])
+	for _, d := range cmp.ByFactor {
+		fmt.Printf("  %-22s %+.4f   %s  vs  %s\n", d.Name, d.Contribution, d.AboveRaw, d.BelowRaw)
+	}
+	return nil
+}
+
+// runTrends prints brief §2's partner-management answer: which partner
+// repeatedly creates exceptions, by class, over business dates.
+func runTrends(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("trends", flag.ContinueOnError)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	env, err := config.Load()
+	if err != nil {
+		return err
+	}
+	pool, err := store.Open(ctx, env.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	policy, err := exception.LoadClosePolicy("config/close-policy.yaml")
+	if err != nil {
+		return err
+	}
+	trends, err := exception.PartnerTrends(ctx, pool, policy)
+	if err != nil {
+		return err
+	}
+	if len(trends) == 0 {
+		fmt.Println("no exceptions recorded")
+		return nil
+	}
+	for _, t := range trends {
+		fmt.Printf("%s  total=%d open=%d  total_inr=%s open_inr=%s", t.Partner, t.Total, t.Open, t.TotalINR, t.OpenINR)
+		if len(t.Repeat) > 0 {
+			fmt.Printf("  REPEAT: %v", t.Repeat)
+		}
+		fmt.Println()
+		for _, c := range t.ByClass {
+			fmt.Printf("    %-36s total=%-4d open=%-4d inr=%s\n", c.Classification, c.Total, c.Open, c.INR)
+		}
+		for _, d := range t.ByDate {
+			fmt.Printf("    %s  %d exception(s)  inr=%s\n", d.BusinessDate, d.Count, d.INR)
+		}
 	}
 	return nil
 }
