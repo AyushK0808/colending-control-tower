@@ -386,8 +386,16 @@ func runClose(ctx context.Context, args []string) error {
 		fmt.Fprintf(os.Stderr, "warning: could not write %s: %v\n", metrics.DefaultReportPath, err)
 	}
 	if dec.Decision == exception.DecisionHold {
+		// The complete list is the close_blocking_item table and the Close
+		// view; the terminal shows the first few so a long queue does not
+		// bury the decision line above it.
+		const echo = 25
 		fmt.Printf("  blocking %d exception(s), %s INR total:\n", len(dec.BlockingItems), dec.BlockingTotal)
-		for _, it := range dec.BlockingItems {
+		for i, it := range dec.BlockingItems {
+			if i == echo {
+				fmt.Printf("    … and %d more (every one is recorded on close_run %s and listed in the Close view)\n", len(dec.BlockingItems)-echo, dec.CloseID)
+				break
+			}
 			fmt.Printf("    %s  %-30s  %s  overridable=%v\n", it.ExceptionID, it.Classification, it.Amount, it.Overridable)
 		}
 	}

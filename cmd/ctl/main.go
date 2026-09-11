@@ -56,7 +56,8 @@ func commands() []command {
 		{name: "trends", summary: "partner trends: which partner repeatedly creates exceptions, by class, over time", run: runTrends},
 		{name: "close", args: "--business-date <date> --actor <user>", summary: "produce a reproducible close-or-hold decision", run: runClose},
 		{name: "evaluate", args: "--truth <dir> --out <dir> [--seed <name>]", summary: "score the live database against generator ground truth", run: runEvaluate},
-		{name: "demo", summary: "run the full documented flow end to end", milestone: "M8"},
+		{name: "demo", args: "--seed a|b|c [--reset]", summary: "run the full documented flow for one seed end to end: generate, ingest, reconcile, close, evaluate", run: runDemo},
+		{name: "db", args: "reset --i-understand-this-destroys-the-audit-chain", summary: "sandbox only: truncate every table so another seed can be run", run: runDB},
 	}
 }
 

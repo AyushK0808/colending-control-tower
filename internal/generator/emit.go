@@ -137,3 +137,46 @@ func WriteGroundTruth(entries []GroundTruthEntry, truthDir string) error {
 	}
 	return nil
 }
+
+// Emit is the whole generator run as one call: load and hash the config,
+// generate, clear and write the feeds directory and the ground-truth
+// directory, and write the manifest and quality report. cmd/gen and
+// `ctl demo` both call it, so the demo generates exactly what the
+// documented command generates.
+//
+// Ground truth must never share a directory with the feeds: the control
+// binary is pointed at dataDir, and nothing but `ctl evaluate` may see
+// truthDir.
+func Emit(configPath, dataDir, truthDir string) (Manifest, error) {
+	if dataDir == truthDir {
+		return Manifest{}, fmt.Errorf("generator: --out and --truth must be different directories")
+	}
+	cfg, configHash, err := LoadWithHash(configPath)
+	if err != nil {
+		return Manifest{}, err
+	}
+	res, err := Generate(cfg)
+	if err != nil {
+		return Manifest{}, err
+	}
+	if err := os.RemoveAll(dataDir); err != nil {
+		return Manifest{}, fmt.Errorf("generator: clearing %s: %w", dataDir, err)
+	}
+	if err := os.RemoveAll(truthDir); err != nil {
+		return Manifest{}, fmt.Errorf("generator: clearing %s: %w", truthDir, err)
+	}
+	if err := WriteFiles(res, dataDir); err != nil {
+		return Manifest{}, err
+	}
+	if err := WriteGroundTruth(res.GroundTruth, truthDir); err != nil {
+		return Manifest{}, err
+	}
+	manifest := BuildManifest(cfg, configHash, res)
+	if err := WriteJSON(filepath.Join(truthDir, "manifest.json"), manifest); err != nil {
+		return Manifest{}, err
+	}
+	if err := WriteJSON(filepath.Join(dataDir, "quality-report.json"), BuildQualityReport(cfg, res)); err != nil {
+		return Manifest{}, err
+	}
+	return manifest, nil
+}

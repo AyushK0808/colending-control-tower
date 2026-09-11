@@ -36,9 +36,30 @@ design.
 cp .env.example .env          # optional; the defaults work
 docker compose up -d          # Postgres 16 and Redis 7
 
+go run ./cmd/ctl demo --seed a               # generate, ingest, reconcile, close, evaluate — one command, ~40 s
+go run ./cmd/ctl serve                       # http://localhost:8080
+```
+
+`ctl demo` runs the whole documented flow for one seed into an empty
+database: migrate, seed the directory, set the simulated clock, activate the
+ruleset, generate the feeds and ground truth, ingest, canonicalize,
+reconcile, verify the audit chain, sync the exception queue, decide
+close-or-hold for every business date, and evaluate against ground truth.
+Each step is the same command you could type by hand (listed below), and
+the result lands in `reports/eval-seed-a/`. To run a second seed into the
+same local database, add `--reset`, which truncates every table including
+the audit chain — it refuses to do that to anything not on localhost.
+
+```bash
+go run ./cmd/ctl demo --seed b --reset       # the fresh evaluation seed
+go run ./cmd/ctl demo --seed c --reset       # the held-out cold-run seed
+```
+
+If you would rather run the steps yourself:
+
+```bash
 go run ./cmd/ctl migrate                     # apply the schema
 go run ./cmd/ctl users seed --actor <you>    # seed the directory from config/users.yaml
-go run ./cmd/ctl serve                       # http://localhost:8080
 ```
 
 If ports 5432 or 6379 are already bound, set `POSTGRES_PORT` / `REDIS_PORT` in
@@ -87,6 +108,10 @@ go run ./cmd/ctl evaluate --truth … --out … [--seed …]
 go run ./cmd/ctl proposals list|confirm --id … --actor …
                                           list and confirm M11 level-4 probable-match proposals
 go run ./cmd/ctl trends                  partner trends: who repeatedly creates exceptions, by class, over time
+go run ./cmd/ctl demo --seed a|b|c [--reset]
+                                          the full documented flow for one seed, end to end
+go run ./cmd/ctl db reset --i-understand-this-destroys-the-audit-chain
+                                          sandbox only: truncate every table (localhost only)
 go run ./cmd/ctl serve --addr :8080      serve the API and embedded UI
 ```
 
@@ -95,8 +120,7 @@ and `GET /api/exceptions/clusters` for M12, and `GET /api/exceptions/ranked`,
 `GET /api/exceptions/compare?a=&b=` and `GET /api/trends/partners` for M13.
 All are reads.
 
-`go run ./cmd/ctl` with no arguments lists every command, including the ones not
-yet implemented and the milestone that will deliver them.
+`go run ./cmd/ctl` with no arguments lists every command.
 
 ### Prioritisation
 

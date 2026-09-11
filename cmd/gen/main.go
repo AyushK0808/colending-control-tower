@@ -11,7 +11,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"colending/internal/buildinfo"
 	"colending/internal/generator"
@@ -49,43 +48,13 @@ func main() {
 }
 
 func run(configPath, outDir, truthDir string) error {
-	cfg, configHash, err := generator.LoadWithHash(configPath)
+	manifest, err := generator.Emit(configPath, outDir, truthDir)
 	if err != nil {
 		return err
 	}
-
-	res, err := generator.Generate(cfg)
-	if err != nil {
-		return err
-	}
-
-	if err := os.RemoveAll(outDir); err != nil {
-		return fmt.Errorf("clearing %s: %w", outDir, err)
-	}
-	if err := os.RemoveAll(truthDir); err != nil {
-		return fmt.Errorf("clearing %s: %w", truthDir, err)
-	}
-
-	if err := generator.WriteFiles(res, outDir); err != nil {
-		return err
-	}
-	if err := generator.WriteGroundTruth(res.GroundTruth, truthDir); err != nil {
-		return err
-	}
-
-	manifest := generator.BuildManifest(cfg, configHash, res)
-	if err := generator.WriteJSON(filepath.Join(truthDir, "manifest.json"), manifest); err != nil {
-		return err
-	}
-	report := generator.BuildQualityReport(cfg, res)
-	if err := generator.WriteJSON(filepath.Join(outDir, "quality-report.json"), report); err != nil {
-		return err
-	}
-
-	fmt.Printf("generated %d instructions, %d source records across %d partners\n",
-		manifest.InstructionCount, manifest.SourceRecordCount, len(res.Partners))
+	fmt.Printf("generated %d instructions, %d source records\n", manifest.InstructionCount, manifest.SourceRecordCount)
 	fmt.Printf("  feeds:        %s\n", outDir)
 	fmt.Printf("  ground truth: %s\n", truthDir)
-	fmt.Printf("  config hash:  %s\n", configHash[:12])
+	fmt.Printf("  config hash:  %s\n", manifest.ConfigHash[:12])
 	return nil
 }
