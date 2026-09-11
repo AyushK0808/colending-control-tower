@@ -7,14 +7,22 @@ every break owned, every close decision supported by evidence.
 > wall-clock time. Ordering comes from stored fields and an explicit `ORDER BY`.
 > Time comes from the simulated clock.
 
-**Status: in build.** The audit chain, the operator directory,
-authentication, the UI shell, the deterministic generator, ingestion, the
-canonical model and deterministic reconciliation (matching, the state
-machine, the control equation) are working — that is the brief's mandatory
-gate, M0 through M5. The exception queue and close control are not yet
-built — the navigation labels each unbuilt view with the milestone that
-delivers it, and `ctl` reports the same for every unimplemented command. See
-[docs/BUILD-PHASES.md](docs/BUILD-PHASES.md).
+**Status: Phase 1 gate complete, Phase 2 stretch in progress.** The audit
+chain, the operator directory, authentication, the deterministic generator,
+ingestion, the canonical model, deterministic reconciliation (matching, the
+state machine, the control equation), the owned and prioritised exception
+queue, close-or-hold with segregation of duties, observability and run
+metrics, the evaluation harness (scorecard against generator ground truth,
+Seed A and Seed B), and the full operator UI (ledger, batches, exception
+queue, close, audit, metrics) are working — that is the brief's mandatory
+gate, M0 through M9. The Phase 2 stretch — architecture and scale design
+(M10) and level 4 probable matching (M11) — is also in. Remaining Phase 2
+work (AI-assisted root-cause narration and prioritisation) is unbuilt; `ctl`
+reports the milestone for every command that is not yet implemented. See
+[docs/BUILD-PHASES.md](docs/BUILD-PHASES.md) for the milestone plan,
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how Phase 1 fits together,
+and [docs/PHASE2-SCALE.md](docs/PHASE2-SCALE.md) for the 10M-events/day
+design.
 
 ---
 
@@ -60,6 +68,20 @@ go run ./cmd/ctl reconcile [--business-date <date>] --actor <user>
                                           run deterministic matching and the control equation
 go run ./cmd/ctl verify chain            verify the audit hash chain
 go run ./cmd/ctl verify full --actor …   recompute from zero, compare to live state
+go run ./cmd/ctl exceptions sync --actor …
+                                          open owned exceptions for unresolved events and control-total breaks
+go run ./cmd/ctl exceptions list [--status …] [--classification …]
+                                          list the exception queue
+go run ./cmd/ctl exceptions override --id … --actor … [--approver …] --reason …
+                                          override an exception, enforcing segregation of duties
+go run ./cmd/ctl exceptions comment --id … --actor … --body …
+                                          add a comment/evidence reference to an exception
+go run ./cmd/ctl close --business-date … --actor …
+                                          produce a reproducible close-or-hold decision
+go run ./cmd/ctl evaluate --truth … --out … [--seed …]
+                                          score the live database against generator ground truth
+go run ./cmd/ctl proposals list|confirm --id … --actor …
+                                          list and confirm M11 level-4 probable-match proposals
 go run ./cmd/ctl serve --addr :8080      serve the API and embedded UI
 ```
 

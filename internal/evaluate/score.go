@@ -93,6 +93,126 @@ func fetchLatestControlTotals(ctx context.Context, pool *pgxpool.Pool) ([]batchA
 // exceptionMember is what this package needs from the M6 exception queue for
 // the exception-coverage measure: one row per canonical event an open
 // exception claims.
+// probablePair is one match_proposal or accepted-L4 pair, keyed for
+// comparison against the true cross-source relationship a shared
+// business_event_id represents.
+type probablePair struct{ A, B string }
+
+func pairKey(a, b string) probablePair {
+	if a > b {
+		a, b = b, a
+	}
+	return probablePair{a, b}
+}
+
+func fetchProbableMatchPairs(ctx context.Context, pool *pgxpool.Pool) (map[probablePair]bool, error) {
+	pairs := map[probablePair]bool{}
+
+	rows, err := pool.Query(ctx, `SELECT canonical_id_a, canonical_id_b FROM match_proposal`)
+	if err != nil {
+		return nil, fmt.Errorf("evaluate: reading match_proposal: %w", err)
+	}
+	for rows.Next() {
+		var a, b string
+		if err := rows.Scan(&a, &b); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		pairs[pairKey(a, b)] = true
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	rows2, err := pool.Query(ctx, `
+		SELECT mm.canonical_id, mg.match_group_id
+		FROM match_member mm JOIN match_group mg ON mg.match_group_id = mm.match_group_id
+		WHERE mg.level = 'L4_PROBABLE'`)
+	if err != nil {
+		return nil, fmt.Errorf("evaluate: reading L4_PROBABLE members: %w", err)
+	}
+	defer rows2.Close()
+	byGroup := map[string][]string{}
+	for rows2.Next() {
+		var cid, gid string
+		if err := rows2.Scan(&cid, &gid); err != nil {
+			return nil, err
+		}
+		byGroup[gid] = append(byGroup[gid], cid)
+	}
+	for _, members := range byGroup {
+		if len(members) == 2 {
+			pairs[pairKey(members[0], members[1])] = true
+		}
+	}
+	return pairs, rows2.Err()
+}
+
+// probableMatchStats computes brief §9's probable-match precision and
+// recall directly from canonical_event's own business_event_id linkage —
+// never from generator ground truth, which this package's Run already keeps
+// isolated to the classes that need it. A "true relationship" here is a
+// cross-source pair sharing a business_event_id that levels 1-3 did NOT
+// already both resolve — i.e., a pair level 4 actually had the opportunity
+// to find. Pairs L1/L2 already matched are excluded from the denominator:
+// counting them would penalise level 4 for relationships it was never asked
+// to look at.
+func probableMatchStats(rows []canonicalRow, proposed map[probablePair]bool) (precision, recall *float64) {
+	if len(proposed) == 0 {
+		return nil, nil
+	}
+	byBusinessEvent := map[string][]canonicalRow{}
+	byID := map[string]canonicalRow{}
+	for _, r := range rows {
+		byID[r.CanonicalID] = r
+		if r.BusinessEventID != "" {
+			byBusinessEvent[r.BusinessEventID] = append(byBusinessEvent[r.BusinessEventID], r)
+		}
+	}
+
+	trueEligible := map[probablePair]bool{}
+	for _, group := range byBusinessEvent {
+		for i := 0; i < len(group); i++ {
+			for j := i + 1; j < len(group); j++ {
+				a, b := group[i], group[j]
+				if a.Source == b.Source {
+					continue
+				}
+				alreadyPhase1 := (a.Level == "L1_EXACT" || a.Level == "L2_COMPOSITE_REFERENCED" || a.Level == "L2_COMPOSITE_UNREFERENCED") &&
+					(b.Level == "L1_EXACT" || b.Level == "L2_COMPOSITE_REFERENCED" || b.Level == "L2_COMPOSITE_UNREFERENCED")
+				if alreadyPhase1 {
+					continue
+				}
+				trueEligible[pairKey(a.CanonicalID, b.CanonicalID)] = true
+			}
+		}
+	}
+
+	correct := 0
+	for p := range proposed {
+		a, okA := byID[p.A]
+		b, okB := byID[p.B]
+		if okA && okB && a.BusinessEventID != "" && a.BusinessEventID == b.BusinessEventID {
+			correct++
+		}
+	}
+	prec := float64(correct) / float64(len(proposed))
+	precision = &prec
+
+	if len(trueEligible) > 0 {
+		correctOfEligible := 0
+		for p := range proposed {
+			if trueEligible[p] {
+				correctOfEligible++
+			}
+		}
+		rec := float64(correctOfEligible) / float64(len(trueEligible))
+		recall = &rec
+	}
+	return precision, recall
+}
+
 func fetchExceptionCoverage(ctx context.Context, pool *pgxpool.Pool) (money.Amount, int, error) {
 	var total, count int64
 	var totalText string
@@ -380,6 +500,15 @@ func Run(ctx context.Context, pool *pgxpool.Pool, seedName string, truth []Entry
 
 	if perf, err := fetchPerformanceAndCost(ctx, pool); err == nil && perf != nil {
 		res.Scorecard.Phase2.PerformanceAndCost = perf
+	}
+
+	// M11: probable-match precision/recall, present only once level 4 has
+	// actually produced a proposal or an accepted L4_PROBABLE group —
+	// null while the feature is unused, never a fabricated 0.
+	if proposed, err := fetchProbableMatchPairs(ctx, pool); err == nil {
+		precision, recall := probableMatchStats(rows, proposed)
+		res.Scorecard.Phase2.ProbableMatchPrecision = precision
+		res.Scorecard.Phase2.ProbableMatchRecall = recall
 	}
 
 	res.Scorecard.Seed = seedName

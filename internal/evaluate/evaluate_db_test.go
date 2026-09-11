@@ -37,7 +37,7 @@ func testPool(t *testing.T) (context.Context, *pgxpool.Pool) {
 	}
 	if _, err := pool.Exec(ctx, `
 		TRUNCATE close_blocking_item, close_run, exception_comment, exception_member, exception,
-		         run_metrics,
+		         run_metrics, match_proposal,
 		         control_total_snapshot, match_trace, match_member, match_group, recon_run,
 		         canonical_event, canonical_run,
 		         quarantine, ingest_finding, source_record, source_batch, ingest_file, ingest_run,

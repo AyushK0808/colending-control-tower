@@ -46,6 +46,39 @@ type Matching struct {
 	// sum-only match is declined and, if the arithmetic still held, reported
 	// unresolved with a POSSIBLE_COMPOSITE hint rather than accepted.
 	UnreferencedCorroborationMaxFanOut int `json:"unreferenced_corroboration_max_fan_out"`
+	// Level4 carries brief §6 level 4's probable-matching model and
+	// thresholds. Disabled by default: the zero value has Enabled=false, so a
+	// ruleset file that omits this section entirely (every file before M11)
+	// decodes to "level 4 off", not to a validation error.
+	Level4 Level4Config `json:"level4"`
+}
+
+// Level4Config is brief §6 level 4's probable-matching configuration: a
+// logistic model's weights and bias, and the two thresholds that decide
+// auto-accept vs. propose vs. unresolved. It lives here, not in Go code,
+// because it is exactly the kind of value the brief's model-risk section
+// asks to be "a documented, approved policy threshold" — changeable only
+// through `ctl ruleset activate --actor <you>`, the same audited path as
+// every other financial rule, never a constant a code change could alter
+// unreviewed.
+type Level4Config struct {
+	// Enabled defaults to false (the zero value). Phase 1 must remain fully
+	// reproducible with level 4 off — every existing ruleset file, which
+	// carries no `level4` key at all, decodes to exactly that.
+	Enabled bool `json:"enabled"`
+	// AcceptThreshold: score at or above this auto-accepts, still tagged
+	// L4_PROBABLE everywhere so it is never mistaken for a Phase 1 match.
+	AcceptThreshold float64 `json:"accept_threshold"`
+	// ProposeThreshold: score at or above this and below AcceptThreshold
+	// becomes a match_proposal, requiring an approver's explicit
+	// confirmation before it can ever enter match_member.
+	ProposeThreshold float64 `json:"propose_threshold"`
+	// Weights is the trained logistic-regression coefficient per feature —
+	// see match.FeatureNames for the closed, ordered set of keys this may
+	// use. Displaying this map alongside a score is brief §6's "showing
+	// score, contributing fields, and threshold" requirement.
+	Weights map[string]float64 `json:"weights"`
+	Bias    float64            `json:"bias"`
 }
 
 // Canonical carries the decisions that turn a source record into a canonical
@@ -175,6 +208,19 @@ func decodeRules(canonical []byte, source string) (Rules, error) {
 		return Rules{}, fmt.Errorf("ruleset: matching.unreferenced_corroboration_max_fan_out (%d) exceeds "+
 			"matching.max_fan_out (%d) — a corroboration bound looser than the search bound would accept "+
 			"candidates the search never looked for", r.Matching.UnreferencedCorroborationMaxFanOut, r.Matching.MaxFanOut)
+	}
+	if r.Matching.Level4.Enabled {
+		l4 := r.Matching.Level4
+		if l4.ProposeThreshold <= 0 || l4.ProposeThreshold >= 1 {
+			return Rules{}, fmt.Errorf("ruleset: matching.level4.propose_threshold must be in (0,1), got %v", l4.ProposeThreshold)
+		}
+		if l4.AcceptThreshold <= l4.ProposeThreshold || l4.AcceptThreshold > 1 {
+			return Rules{}, fmt.Errorf("ruleset: matching.level4.accept_threshold (%v) must be greater than "+
+				"propose_threshold (%v) and at most 1", l4.AcceptThreshold, l4.ProposeThreshold)
+		}
+		if len(l4.Weights) == 0 {
+			return Rules{}, fmt.Errorf("ruleset: matching.level4.enabled=true requires a trained weights map")
+		}
 	}
 	return r, nil
 }

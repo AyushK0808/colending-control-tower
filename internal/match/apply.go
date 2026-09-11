@@ -33,6 +33,9 @@ type Report struct {
 	NewlyUnresolved   int
 	TraceWritten      int
 	SkippedPartitions []string
+	// ProposalsWritten is brief §6 level 4's match_proposal count for this
+	// run — always 0 when matching.level4.enabled is false.
+	ProposalsWritten int
 	// Assertion is the control-equation check result, per batch.
 	Assertion AssertionResult
 }
@@ -119,6 +122,12 @@ func Reconcile(ctx context.Context, pool *pgxpool.Pool, rules ruleset.Rules, rul
 		return rep, err
 	}
 	rep.TraceWritten = traceWritten
+
+	proposalsWritten, err := persistProposals(ctx, pool, result.Proposals, runID, ruleVersion, now)
+	if err != nil {
+		return rep, err
+	}
+	rep.ProposalsWritten = proposalsWritten
 
 	assertion, err := snapshotControlTotals(ctx, pool, runID, now)
 	if err != nil {

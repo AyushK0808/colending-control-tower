@@ -143,6 +143,11 @@ type Result struct {
 	// to grow unboundedly. Populated only when the guard actually triggers,
 	// so an empty slice here is the expected case on real data.
 	SkippedPartitions []string
+	// Proposals is brief §6 level 4's match_proposal output: scored pairs in
+	// [propose_threshold, accept_threshold) that require an approver's
+	// explicit confirmation. Always empty when matching.level4.enabled is
+	// false.
+	Proposals []Proposal
 }
 
 // maxCandidatePoolSize bounds how many unmatched instructions plus
@@ -173,6 +178,11 @@ func Run(events []canonical.Event, rules ruleset.Rules, now time.Time) (Result, 
 		return Result{}, err
 	}
 
+	byID := make(map[string]canonical.Event, len(events))
+	for _, e := range events {
+		byID[e.CanonicalID] = e
+	}
+
 	r := &runner{
 		rules:   rules,
 		now:     now,
@@ -180,6 +190,7 @@ func Run(events []canonical.Event, rules ruleset.Rules, now time.Time) (Result, 
 		cutoff:  cutoffMinute,
 		grace:   time.Duration(rules.Reconciliation.GraceMinutes) * time.Minute,
 		matched: map[string]bool{},
+		byID:    byID,
 	}
 
 	sortEvents(events)
@@ -206,6 +217,12 @@ func Run(events []canonical.Event, rules ruleset.Rules, now time.Time) (Result, 
 	// Level 3: anything still unmatched is evaluated against the clock.
 	r.evaluateTiming(events)
 
+	// Level 4: brief §6's probable matching, over exactly what levels 1-3
+	// left unresolved. A no-op unless matching.level4.enabled is true — see
+	// level4.go's package doc for why that makes "toggling it off leaves
+	// every Phase 1 number bit-identical" a structural property, not a claim.
+	r.runLevel4()
+
 	return r.result, nil
 }
 
@@ -221,7 +238,10 @@ type runner struct {
 	// legs, so its originator instruction may be searched by the
 	// unreferenced composite pass. See markCompositeEligible.
 	compositeEligible map[string]bool
-	result            Result
+	// byID resolves a canonical_id back to its full event, for level 4's
+	// pairwise re-examination of whatever levels 1-3 left unresolved.
+	byID   map[string]canonical.Event
+	result Result
 }
 
 func partitionByBusinessEvent(events []canonical.Event) (map[string][]canonical.Event, []canonical.Event) {

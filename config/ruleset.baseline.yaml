@@ -96,3 +96,34 @@ matching:
   # max_fan_out here: a config that wants a looser corroboration bound than
   # its own search bound is asking to accept candidates it never searched.
   unreferenced_corroboration_max_fan_out: 6
+
+  # M11 — brief §6 level 4, probable matching. Disabled by default: Phase 1
+  # must remain fully reproducible with this off, and every Phase 1 test in
+  # this codebase runs that way. Turning it on for a real run is itself a
+  # ruleset activation — an audited, named-actor decision — never a code
+  # change.
+  #
+  # Weights are a logistic-regression model trained on Seed A's own
+  # cross-source business-event linkage (never the generator's separate
+  # ground-truth.jsonl, which this system's reconciliation runtime must
+  # never read) — see internal/match/level4_train_db_test.go
+  # (TestTrainLevel4OnSeedA), which reproduces these exact figures and is a
+  # permanent regression test, not a one-off script. At the raw 0.5
+  # threshold on the Seed A training population: precision 0.966, recall
+  # 0.992.
+  level4:
+    enabled: false
+    # Auto-accept threshold is deliberately stricter than the training
+    # threshold above — the brief calls this "the entire model-risk
+    # surface", and a model that separates its own training population well
+    # at 0.5 does not earn auto-accept at 0.5 on unseen data.
+    accept_threshold: 0.85
+    propose_threshold: 0.5
+    weights:
+      amount_delta_scaled: -4.828222
+      date_delta_scaled: -0.455647
+      partner_match: 3.223162
+      jaro_winkler_ref: 4.522700
+      normalised_ref_equal: 0.0
+      status_compatible: -1.728444
+    bias: -2.051007

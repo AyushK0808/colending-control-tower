@@ -41,7 +41,7 @@ func testPool(t *testing.T) (context.Context, *pgxpool.Pool) {
 		t.Fatalf("migrate: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `
-		TRUNCATE control_total_snapshot, match_trace, match_member, match_group, recon_run,
+		TRUNCATE match_proposal, control_total_snapshot, match_trace, match_member, match_group, recon_run,
 		         canonical_event, canonical_run,
 		         quarantine, ingest_finding, source_record, source_batch, ingest_file, ingest_run,
 		         audit_log

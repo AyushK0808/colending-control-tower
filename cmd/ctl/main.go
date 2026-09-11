@@ -52,6 +52,7 @@ func commands() []command {
 		{name: "trace", args: "--id <canonical_id>", summary: "retrieve the untouched source line behind a canonical event", run: runTrace},
 		{name: "reconcile", args: "[--business-date <date>] --actor <user>", summary: "run the deterministic reconciliation", run: runReconcile},
 		{name: "exceptions", args: "sync|list|override|comment ...", summary: "sync, list, override and comment on the exception queue", run: runExceptions},
+		{name: "proposals", args: "list|confirm --id <id> --actor <approver>", summary: "list and confirm M11 level-4 probable-match proposals", run: runProposals},
 		{name: "close", args: "--business-date <date> --actor <user>", summary: "produce a reproducible close-or-hold decision", run: runClose},
 		{name: "evaluate", args: "--truth <dir> --out <dir> [--seed <name>]", summary: "score the live database against generator ground truth", run: runEvaluate},
 		{name: "demo", summary: "run the full documented flow end to end", milestone: "M8"},

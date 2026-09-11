@@ -114,20 +114,47 @@ known gap: it is a derived, non-reversible value, so it is lower-severity
 than an unmasked raw identifier, but the honest next step (M9 follow-up) is
 to truncate it for display the same way audit hashes are already truncated.
 
-**Model risk (M11 — see this file's M11 addendum below once built).** The one
-place any statistical model is planned to touch this system: a logistic
-regression scorer, disabled by default, trained only on Seed A ground truth,
+**Model risk (M11, built).** The one place any statistical model touches this
+system: a logistic-regression scorer (`internal/match/level4.go`), disabled
+by default (`matching.level4.enabled: false` in `config/ruleset.baseline.yaml`),
 with an explicit `accept_threshold` and `propose_threshold` that are ruleset
 values — versioned, hashed, and changeable only through the same audited
 `ctl ruleset activate --actor <you>` path as every other financial rule.
 Below `propose_threshold` an item stays unresolved. Between the two
-thresholds it becomes a `match_proposal` that **requires an approver's
-explicit confirmation** and never silently enters `match_member`. At or
-above `accept_threshold` it auto-accepts but is tagged level 4 everywhere —
-visible in the ledger, the exception trace, and the scorecard — so it can
-never be mistaken for, or silently counted as, a Phase 1 deterministic
-match. Precision and recall are reported in the `phase2` scorecard block
-only, never blended into the Phase 1 figures.
+thresholds it becomes a `match_proposal` row that **requires an approver's
+explicit confirmation** (`match.ConfirmProposal`) and never silently enters
+`match_member` — enforced structurally (a below-accept pair is written to a
+different table than an accepted one, so `persistGroups` never even sees
+it), not merely by convention, and checked directly by
+`TestBelowThresholdProposalNeverReachesMatchMember` and its database
+counterpart `TestConfirmedProposalEntersMatchMemberOnlyAfterConfirmation`.
+At or above `accept_threshold` it auto-accepts but is tagged `L4_PROBABLE`
+everywhere — visible in the ledger, the exception trace, and the scorecard —
+so it can never be mistaken for, or silently counted as, a Phase 1
+deterministic match.
+
+The model itself is trained on Seed A's own canonical-event linkage
+(`TestTrainLevel4OnSeedA` — a permanent regression test, not a one-off
+script: it reproduces the exact weights committed in
+`config/ruleset.baseline.yaml`), never on the generator's separate
+`ground-truth.jsonl`, which brief §4 requires stay isolated from anything
+the reconciliation runtime reads. `TestLevel4ToggleLeavesPhase1BitIdentical`
+is the model-risk backstop the brief's critical rule demands in checkable
+form: toggling the model off changes not one Phase 1 group, by construction
+— level 4 only ever re-examines what levels 1–3 already finalised as
+unresolved, so a level-1/2/3 acceptance can never be affected by whether
+level 4 runs at all. Precision and recall
+(`internal/evaluate.probableMatchStats`) are reported in the `phase2`
+scorecard block only, computed against canonical-event business-event
+linkage rather than ground truth for the same isolation reason, and are
+`null` until level 4 has produced at least one proposal or acceptance to
+measure.
+
+**Known limitation, honestly flagged.** There is no UI surface yet for
+listing or confirming level-4 proposals — only `ctl proposals list` and
+`ctl proposals confirm --id <id> --actor <approver>`. The confirmation path
+itself is fully built, tested, and audited; only its operator-facing screen
+is future work.
 
 **Abuse.** The exception override and close-decision endpoints are the two
 surfaces with real leverage over a business outcome, and both are role-gated
