@@ -2,7 +2,8 @@
 
 Trade-offs made, alternatives rejected, and what would come next — brief
 §10's stretch-submission requirement. Ordered roughly by when each decision
-landed (M0 → M13), not by importance.
+landed (M0 → M14), not by importance. The M14 honesty pass — what the
+Seed C cold run found, including what got worse — is the last section.
 
 ## Trade-offs and rejected alternatives
 
@@ -145,6 +146,100 @@ conversation than a smoothed line that does not.
 3. **A UI surface for level-4 proposals** — `ctl proposals list|confirm`
    is the only path today; an approver-gated screen would let the confirm
    flow be demonstrated without a terminal.
+
+## M14 honesty pass — what the cold run found
+
+Logic and configuration were frozen at `git tag v1.0.0-freeze`. Seed C was
+then generated for the first time and run once by the frozen binary
+(`ctl demo --seed c --reset`), alongside re-runs of Seed A and Seed B by
+the same binary. The three scorecards are in [SCORECARDS.md](SCORECARDS.md).
+This section lists every finding, including the ones that got worse.
+
+**Nothing in Phase 1 regressed.** Exact 77.9 → 78.0 → 78.7 %; composite
+6.06 → 6.10 → 6.13 %; false matches 0 → 0 → 0; exception coverage 100 % on
+each; straight-through 83.9 → 84.1 → 84.8 %; 27 of 27 batches balanced on
+each with ₹0.00 unaccounted; 0 of 54 decoys accepted. Seed A's committed
+scorecard was reproduced to the paise by the frozen binary before B and C
+were run, which is the reproducibility claim tested rather than asserted.
+
+**Regression 1 — level 4 is inert on realistic partitions.** With the
+level-4 ruleset variant activated on the Seed C database, every one of the
+nine `(partner, business_date)` partitions held 66–111 unresolved
+candidates and `level4MaxPartitionSize = 60`, a code constant in
+`internal/match/level4.go`, skipped all of them. Zero proposals, zero
+acceptances, precision and recall `null`. The M11 gate ("toggling level 4
+off leaves every Phase 1 number bit-identical") held, trivially. The
+constant was sized from unit-test populations and never exercised against
+a full seed with the clock past every cut-off, which is precisely the
+population level 4 exists for. Diagnosis and fix are in SCORECARDS.md; the
+fix is the one post-freeze code commit, labelled as such.
+
+**Regression 2 — declared control-total breaks never become
+exceptions.** The generator injects six `control_total_mismatch`
+anomalies per seed (a batch whose declared total disagrees with its
+records). Ingestion catches all six every time — `source_batch.
+control_total_ok = false`, a `CONTROL_TOTAL_MISMATCH` finding, the Batches
+view shows them — but `exception.Sync` derives the `control_total_mismatch`
+class only from the post-run control-*equation* snapshot (accepted =
+matched + pending + unresolved), which balances by construction. So the
+one exception class `config/ownership.yaml` marks **non-overridable** —
+the one that is supposed to hold a business date closed until Finance
+looks — is never raised for the case the brief's §4 anomaly class
+describes. The close decisions on all three seeds were `hold` for other
+reasons, so no date closed that should not have; but had the queue been
+worked down, a date with a mis-declared batch would have closed. This is
+not a Phase 1 gate failure (no unresolved *value* is missing from the
+queue; the records themselves are all accounted for) and it is a real gap
+in the §7 ownership contract. Fixed post-freeze, in the same labelled
+commit: Sync now also raises the class from `source_batch` where
+`control_total_assertable AND NOT control_total_ok`, keyed by batch, with
+the declared and computed totals as evidence.
+
+**Measurement gap — bank-side records without a business event are
+unlabelled.** 71 / 78 / 89 unresolved events per seed have no
+`business_event_id` by construction (orphan reversals, `-DUP`/`-STALE`
+references, decoy legs), so the confusion matrix, which attributes class
+by business event, cannot place them. They are in the queue and in the
+false-match check. Fix: ground truth per source record as well as per
+business event. Not done; noted.
+
+**Reporting nuance — "0 newly unresolved".** `ctl reconcile` prints
+`unresolved 0 newly unresolved` on a first run over a seed even though
+hundreds of events end unresolved, because `recon_state` *defaults* to
+`unresolved` (delta D5) and the counter counts transitions into that
+state from `pending`. The events are unresolved, are traced per level in
+`match_trace`, and are all in the queue; the label undersells it. Left
+as-is under the freeze; a follow-up should print "ending unresolved" as
+well as "newly".
+
+**Nulls in the Phase 2 block are stated, not hidden.** Probable-match
+precision/recall (level 4 off by default, and inert when on — above),
+classification quality (reported as the matrix, not collapsed), and time
+to detect (an artefact under the 11-day clock jump) are each `null` with
+the reason in SCORECARDS.md.
+
+**Clean-environment run — partial, and why.** A fresh `git clone` of the
+freeze commit into a `golang:1.26` container was attempted twice; both
+runs died with I/O errors because the development machine's disk was
+full (897 KB free on C:, the Docker VM's disk image at 39 GB). The same
+fresh clone was then built and tested on the host with no `.env` and no
+reachable database: `go build ./...` succeeded and every package's suite
+passed except three `internal/ingest` round-trip tests, which failed while
+writing their temporary feed files — "There is not enough space on the
+disk" — an environment failure, not a code one (the same tests pass in
+the working tree). The container run should be repeated on a machine with
+disk headroom; it is listed under "What is not done".
+
+**What is not done.** The clean-environment container run (above) did
+not complete. The post-freeze fix for regressions 1 and 2 is committed and
+unit-tested, but its re-measurement on Seed C could not be run: the
+Docker VM hosting Postgres was wedged by the full disk. The exact commands
+are in SCORECARDS.md. The demo video is not recorded at the time of this
+commit; `docs/SUBMISSION.md` carries the script and the six live
+rehearsals, and the README says where the link will go. The UI has no
+surface for level-4 proposals (CLI only). The AI hosted path was tested
+against a fake server and the ollama path against a real local model;
+no hosted key was used.
 
 ## Security, privacy, model-risk and abuse (brief §10, stretch)
 

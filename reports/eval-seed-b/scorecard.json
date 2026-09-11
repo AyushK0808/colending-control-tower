@@ -1,0 +1,40 @@
+{
+  "seed": "seed-b",
+  "generated_at": "2026-09-11T04:48:00Z",
+  "phase1": {
+    "exact_match_rate": {
+      "count": 4249,
+      "inr": "10648681675.10",
+      "rate_of_total": 0.7803489439853076
+    },
+    "composite_match_rate": {
+      "count": 332,
+      "inr": "644817770.25",
+      "rate_of_total": 0.06097337006427916
+    },
+    "false_match_exposure": {
+      "count": 0,
+      "inr": "0.00"
+    },
+    "exception_coverage_pct": 1,
+    "straight_through_rate": 0.8413223140495868,
+    "control_total_integrity": {
+      "balanced_batches": 27,
+      "unbalanced_batches": 0,
+      "unaccounted_inr": "0.00"
+    }
+  },
+  "phase2": {
+    "probable_match_precision": null,
+    "probable_match_recall": null,
+    "classification_quality": null,
+    "time_to_detect": null,
+    "performance_and_cost": {
+      "runs": 7,
+      "total_dataset_size": 18071,
+      "total_run_time_ms": 27553,
+      "peak_memory_bytes": 130857584,
+      "test_environment": "go1.26.0 windows/amd64, 12 CPU(s)"
+    }
+  }
+}

@@ -19,8 +19,12 @@ gate, M0 through M9. The Phase 2 stretch — architecture and scale design
 (M10), level 4 probable matching (M11), AI-assisted root-cause narration
 and exception clustering behind a swappable, read-only model provider
 (M12), and the six-factor prioritisation model with partner trends (M13) —
-is also in. What remains is M14: the Seed C cold run, the honesty pass, and
-the demo. See
+is also in. M14 is done: logic was frozen (`git tag v1.0.0-freeze`), Seed C
+was generated cold and run once, and the three scorecards are side by side
+in [docs/SCORECARDS.md](docs/SCORECARDS.md) with every regression the cold
+run found written up in [docs/DECISION-LOG.md](docs/DECISION-LOG.md). The
+brief's checklists are walked item by item in
+[docs/SUBMISSION.md](docs/SUBMISSION.md). See
 [docs/BUILD-PHASES.md](docs/BUILD-PHASES.md) for the milestone plan,
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how Phase 1 fits together,
 and [docs/PHASE2-SCALE.md](docs/PHASE2-SCALE.md) for the 10M-events/day
@@ -473,8 +477,39 @@ When the control equation balances, there is no orange anywhere on screen.
 
 ---
 
+## Demo
+
+The 12-minute script and the six live-modification rehearsals are in
+[docs/SUBMISSION.md](docs/SUBMISSION.md). **Video link:** _not yet
+recorded — the Google Drive link goes here._
+
+## Results
+
+| | Seed A (tuned) | Seed B (fresh) | Seed C (cold) |
+|---|---|---|---|
+| Exact / composite match | 77.9 % / 6.06 % | 78.0 % / 6.10 % | 78.7 % / 6.13 % |
+| **False matches** | **0** | **0** | **0** |
+| Exception coverage | 100 % | 100 % | 100 % |
+| Straight-through | 83.9 % | 84.1 % | 84.8 % |
+| Control totals | 27/27 · ₹0 unaccounted | 27/27 · ₹0 | 27/27 · ₹0 |
+
+Full tables, the confusion matrix, the Phase 2 block, and what the cold run
+found: [docs/SCORECARDS.md](docs/SCORECARDS.md).
+
 ## Known limitations
 
+- **Level 4 was inert on realistic data at the freeze** — its per-partition
+  candidate bound was a code constant of 60 and every Seed C partition
+  exceeded it. Fixed in the one labelled post-freeze commit (the bound is
+  now a ruleset value); the before and after are in
+  [docs/SCORECARDS.md](docs/SCORECARDS.md).
+- **Declared control-total breaks did not raise exceptions at the freeze**
+  — ingestion flagged them, the Batches view showed them, but the
+  non-overridable `control_total_mismatch` class was only derived from the
+  control equation. Fixed in the same post-freeze commit; see the decision
+  log's honesty pass.
+- There is no UI for level-4 proposals; `ctl proposals list|confirm` is the
+  only surface.
 - `ctl reconcile --business-date D` scopes the *report* to D; the candidate
   set it matches against is always every unresolved-or-pending canonical
   event, not just D's. Filtering the input by date would silently exclude a

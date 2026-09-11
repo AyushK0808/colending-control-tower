@@ -1,0 +1,30 @@
+{
+  "amount_mismatch": {
+    "unresolved": 159
+  },
+  "composite_match": {
+    "matched": 169
+  },
+  "decoy_sum_match": {
+    "unresolved": 18
+  },
+  "duplicate": {
+    "matched": 186,
+    "unresolved": 62
+  },
+  "missing": {
+    "unresolved": 134
+  },
+  "reference_mismatch": {
+    "unresolved": 118
+  },
+  "schema_drift": {
+    "matched": 78
+  },
+  "status_mismatch": {
+    "unresolved": 111
+  },
+  "timing_difference": {
+    "unresolved": 153
+  }
+}

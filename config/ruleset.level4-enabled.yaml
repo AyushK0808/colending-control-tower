@@ -1,0 +1,134 @@
+# The baseline ruleset with exactly one change: matching.level4.enabled is
+# true. Exists so brief §9's probable-match precision and recall can be
+# measured (reports/eval-seed-c-level4/) and so the M11 gate — "toggling
+# level 4 off leaves every Phase 1 number bit-identical" — can be shown on a
+# live seed, not only in a unit test. Never the default; activating it is an
+# audited, named-actor decision.
+
+name: baseline-level4-enabled
+
+reconciliation:
+  # IANA zone the business date is computed in. Never system-local: the whole
+  # point is that a reviewer in a different zone gets the same answer.
+  timezone: "Asia/Kolkata"
+  # Quoted deliberately — an unquoted 18:00 parses as the YAML 1.1 sexagesimal
+  # integer 1080 in some parsers.
+  daily_cutoff: "18:00"
+  # Grace window after cut-off before an absent counterpart becomes unresolved
+  # rather than pending.
+  grace_minutes: 120
+
+canonical:
+  # D7. Brief §5 requires a customer surrogate in the canonical model, but no
+  # source contract requires anyone to send one. Rather than leave the column
+  # empty or invent an identifier, it is derived deterministically from fields
+  # we do receive:
+  #
+  #   customer_surrogate = base32(sha256(v1 ‖ v2 ‖ …))[:20]
+  #
+  # The inputs are listed here rather than hard-coded, because which fields
+  # stand in for a customer is an assumption about the data, and an assumption
+  # that can change a grouping belongs in a versioned file. A record missing
+  # any of them gets no surrogate at all — never a surrogate derived from a
+  # partial key, which would silently merge unrelated customers.
+  customer_key_fields: ["partner_code", "partner_loan_ref"]
+
+  # Three source vocabularies, one canonical one. An unmapped status becomes
+  # UNKNOWN and raises a finding; it never falls through to SUCCESS. Guessing
+  # that an unrecognised status means the money moved is the single most
+  # expensive default available here.
+  status_map:
+    originator:
+      COMPLETED: SUCCESS
+      SUCCESS: SUCCESS
+      SETTLED: SUCCESS
+      PENDING: PENDING
+      SUBMITTED: PENDING
+      IN_PROGRESS: PENDING
+      FAILED: FAILED
+      REJECTED: FAILED
+      CANCELLED: FAILED
+      REVERSED: REVERSED
+    lms:
+      BOOKED: SUCCESS
+      ACTIVE: SUCCESS
+      PENDING_BOOKING: PENDING
+      PENDING: PENDING
+      FAILED: FAILED
+      CANCELLED: FAILED
+      REVERSED: REVERSED
+      UNWOUND: REVERSED
+    bank:
+      SETTLED: SUCCESS
+      CLEARED: SUCCESS
+      IN_PROGRESS: PENDING
+      PENDING: PENDING
+      FAILED: FAILED
+      RETURNED: FAILED
+      BOUNCED: FAILED
+      REVERSED: REVERSED
+
+matching:
+  # How many business dates on either side of an event's own date still count
+  # as "the same reconciliation window" for level 1 and level 2. 0 in this
+  # build: every composite shape and decoy the generator produces stays
+  # within one business date by construction, and widening this needlessly
+  # only grows the candidate set the subset-sum bound has to protect against.
+  window_days: 0
+
+  # The hard bound on how many legs a composite candidate set may contain
+  # before it is abandoned rather than searched. Prevents subset-sum from
+  # going quadratic on a bad config; a test asserts candidate-set size stays
+  # bounded regardless of population size. The generator's seed-A config caps
+  # real composites at 4 legs, so 6 leaves headroom without inviting a
+  # combinatorial search.
+  max_fan_out: 6
+
+  # Level 2 corroboration threshold, brief §6: "arithmetic sum is necessary
+  # but not sufficient". A leg carrying the instruction reference is always
+  # sufficient on its own (referenced composite) and needs no further check.
+  # Where no leg is referenced, the fan-out above must still fall inside
+  # this bound to be accepted — everything above it is declined and, if the
+  # sum still matched, surfaces as unresolved with a POSSIBLE_COMPOSITE hint
+  # rather than silently accepted. It is deliberately the same figure as
+  # max_fan_out here: a config that wants a looser corroboration bound than
+  # its own search bound is asking to accept candidates it never searched.
+  unreferenced_corroboration_max_fan_out: 6
+
+  # M11 — brief §6 level 4, probable matching. Disabled by default: Phase 1
+  # must remain fully reproducible with this off, and every Phase 1 test in
+  # this codebase runs that way. Turning it on for a real run is itself a
+  # ruleset activation — an audited, named-actor decision — never a code
+  # change.
+  #
+  # Weights are a logistic-regression model trained on Seed A's own
+  # cross-source business-event linkage (never the generator's separate
+  # ground-truth.jsonl, which this system's reconciliation runtime must
+  # never read) — see internal/match/level4_train_db_test.go
+  # (TestTrainLevel4OnSeedA), which reproduces these exact figures and is a
+  # permanent regression test, not a one-off script. At the raw 0.5
+  # threshold on the Seed A training population: precision 0.966, recall
+  # 0.992.
+  level4:
+    enabled: true
+    # Auto-accept threshold is deliberately stricter than the training
+    # threshold above — the brief calls this "the entire model-risk
+    # surface", and a model that separates its own training population well
+    # at 0.5 does not earn auto-accept at 0.5 on unseen data.
+    accept_threshold: 0.85
+    propose_threshold: 0.5
+    # Per-(partner, business_date) candidate bound for the pairwise search.
+    # A larger partition is skipped and reported, never searched partially.
+    # Was a code constant of 60 at v1.0.0-freeze; the Seed C cold run found
+    # every real partition holds 66–111 unresolved candidates after a full
+    # day's run, so level 4 never ran at all. 0 means the built-in default
+    # (200). See docs/SCORECARDS.md.
+    max_partition_candidates: 200
+    weights:
+      amount_delta_scaled: -4.828222
+      date_delta_scaled: -0.455647
+      partner_match: 3.223162
+      jaro_winkler_ref: 4.522700
+      normalised_ref_equal: 0.0
+      status_compatible: -1.728444
+    bias: -2.051007
