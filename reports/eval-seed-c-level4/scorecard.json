@@ -1,6 +1,6 @@
 {
   "seed": "seed-c-level4",
-  "generated_at": "2026-09-11T04:50:51Z",
+  "generated_at": "2026-09-11T06:49:58Z",
   "phase1": {
     "exact_match_rate": {
       "count": 4290,
@@ -25,16 +25,28 @@
     }
   },
   "phase2": {
-    "probable_match_precision": null,
-    "probable_match_recall": null,
+    "probable_match_precision": 0.5831062670299727,
+    "probable_match_recall": 0.3179791976225854,
     "classification_quality": null,
     "time_to_detect": null,
     "performance_and_cost": {
       "runs": 8,
-      "total_dataset_size": 18854,
-      "total_run_time_ms": 29203,
-      "peak_memory_bytes": 130620848,
+      "total_dataset_size": 18860,
+      "total_run_time_ms": 69189,
+      "peak_memory_bytes": 130670224,
       "test_environment": "go1.26.0 windows/amd64, 12 CPU(s)"
+    },
+    "level4": {
+      "auto_accepted_groups": 223,
+      "auto_accepted_events": 446,
+      "auto_accepted_inr": "1141618428.50",
+      "auto_accept_precision": 1,
+      "auto_accepted_pairs_with_unlabelled_side": 53,
+      "auto_accepted_pairs_across_business_events": 0,
+      "proposals_pending": 144,
+      "proposals_confirmed": 0,
+      "open_exceptions_on_matched_events": 446,
+      "open_exceptions_on_matched_events_inr": "1141618428.50"
     }
   }
 }

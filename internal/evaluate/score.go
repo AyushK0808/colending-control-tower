@@ -213,6 +213,12 @@ func probableMatchStats(rows []canonicalRow, proposed map[probablePair]bool) (pr
 	return precision, recall
 }
 
+// fetchExceptionCoverage sums the open exceptions whose canonical event is
+// still unresolved. The join to recon_state matters: an exception left open
+// after its event was matched on a later run (a late arrival, or a level-4
+// acceptance) is real and is reported separately (Level4Report.
+// OpenExceptionsOnMatched), but it is not coverage of unresolved value —
+// counting it once pushed this figure to 295 %.
 func fetchExceptionCoverage(ctx context.Context, pool *pgxpool.Pool) (money.Amount, int, error) {
 	var total, count int64
 	var totalText string
@@ -220,7 +226,9 @@ func fetchExceptionCoverage(ctx context.Context, pool *pgxpool.Pool) (money.Amou
 		SELECT count(*), coalesce(sum(e.amount),0)::text
 		FROM exception e
 		JOIN exception_member em ON em.exception_id = e.exception_id
-		WHERE em.member_type = 'canonical_event' AND e.status != 'resolved'`).
+		JOIN canonical_event ce ON ce.canonical_id = em.member_id
+		WHERE em.member_type = 'canonical_event' AND e.status != 'resolved'
+		  AND ce.recon_state = 'unresolved'`).
 		Scan(&total, &totalText)
 	_ = count
 	if err != nil {
@@ -268,6 +276,26 @@ type Phase2 struct {
 	ClassificationQuality  any      `json:"classification_quality"`
 	TimeToDetect           any      `json:"time_to_detect"`
 	PerformanceAndCost     any      `json:"performance_and_cost,omitempty"`
+	// Level4 breaks the probable-match figures down the way a reviewer of
+	// model risk needs them: what was auto-accepted, what was only proposed,
+	// and how precise the auto-accepts alone were. Added after the Seed C
+	// re-run, where the blended precision above hid the accept set's own
+	// precision behind a blend with every proposal.
+	Level4 *Level4Report `json:"level4,omitempty"`
+}
+
+// Level4Report is the phase-2 breakdown of brief §6 level 4's output.
+type Level4Report struct {
+	AutoAcceptedGroups      int      `json:"auto_accepted_groups"`
+	AutoAcceptedEvents      int      `json:"auto_accepted_events"`
+	AutoAcceptedINR         string   `json:"auto_accepted_inr"`
+	AutoAcceptPrecision     *float64 `json:"auto_accept_precision"` // share of labelled accepted pairs sharing a business_event_id
+	AutoAcceptedUnlabelled  int      `json:"auto_accepted_pairs_with_unlabelled_side"`
+	AutoAcceptedCrossEvent  int      `json:"auto_accepted_pairs_across_business_events"` // false matches at level 4
+	ProposalsPending        int      `json:"proposals_pending"`
+	ProposalsConfirmed      int      `json:"proposals_confirmed"`
+	OpenExceptionsOnMatched int      `json:"open_exceptions_on_matched_events"`
+	OpenExceptionsINR       string   `json:"open_exceptions_on_matched_events_inr"`
 }
 
 // Scorecard is scorecard.json.
@@ -389,7 +417,13 @@ func Run(ctx context.Context, pool *pgxpool.Pool, seedName string, truth []Entry
 		if r.ReconState != "matched" {
 			continue
 		}
-		matchedCount++
+		// Straight-through is a Phase 1 measure: deterministic levels only.
+		// An L4_PROBABLE acceptance is reported in the phase2 block and must
+		// never raise this figure — found the hard way on the Seed C re-run,
+		// where counting it lifted straight-through from 84.8 % to 94.8 %.
+		if r.Level != "L4_PROBABLE" {
+			matchedCount++
+		}
 		switch r.Level {
 		case "L1_EXACT":
 			exactCount++
@@ -510,6 +544,9 @@ func Run(ctx context.Context, pool *pgxpool.Pool, seedName string, truth []Entry
 		res.Scorecard.Phase2.ProbableMatchPrecision = precision
 		res.Scorecard.Phase2.ProbableMatchRecall = recall
 	}
+	if l4, err := fetchLevel4Report(ctx, pool, rows); err == nil && l4 != nil {
+		res.Scorecard.Phase2.Level4 = l4
+	}
 
 	res.Scorecard.Seed = seedName
 	res.Scorecard.GeneratedAt = now
@@ -538,4 +575,78 @@ func ratio(numerator, denominator money.Amount) (float64, bool) {
 		return 0, false
 	}
 	return float64(numerator.Paise()) / float64(denominator.Paise()), true
+}
+
+// fetchLevel4Report breaks level 4's output down. Nil when level 4 has
+// produced nothing, so a baseline scorecard carries no empty block.
+func fetchLevel4Report(ctx context.Context, pool *pgxpool.Pool, rows []canonicalRow) (*Level4Report, error) {
+	byID := make(map[string]canonicalRow, len(rows))
+	for _, r := range rows {
+		byID[r.CanonicalID] = r
+	}
+
+	grp, err := pool.Query(ctx, `
+		SELECT mg.match_group_id, mm.canonical_id
+		FROM match_group mg JOIN match_member mm ON mm.match_group_id = mg.match_group_id
+		WHERE mg.level = 'L4_PROBABLE' ORDER BY mg.match_group_id, mm.canonical_id`)
+	if err != nil {
+		return nil, err
+	}
+	members := map[string][]string{}
+	for grp.Next() {
+		var g, c string
+		if err := grp.Scan(&g, &c); err != nil {
+			grp.Close()
+			return nil, err
+		}
+		members[g] = append(members[g], c)
+	}
+	grp.Close()
+
+	rep := &Level4Report{}
+	inr := money.Zero
+	correct := 0
+	for _, ids := range members {
+		rep.AutoAcceptedGroups++
+		rep.AutoAcceptedEvents += len(ids)
+		for _, id := range ids {
+			inr = inr.Add(byID[id].Amount)
+		}
+		if len(ids) != 2 {
+			continue
+		}
+		a, b := byID[ids[0]], byID[ids[1]]
+		switch {
+		case a.BusinessEventID == "" || b.BusinessEventID == "":
+			rep.AutoAcceptedUnlabelled++
+		case a.BusinessEventID == b.BusinessEventID:
+			correct++
+		default:
+			rep.AutoAcceptedCrossEvent++
+		}
+	}
+	rep.AutoAcceptedINR = inr.String()
+	if labelled := correct + rep.AutoAcceptedCrossEvent; labelled > 0 {
+		p := float64(correct) / float64(labelled)
+		rep.AutoAcceptPrecision = &p
+	}
+
+	if err := pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE status='pending'), count(*) FILTER (WHERE status='confirmed') FROM match_proposal`).
+		Scan(&rep.ProposalsPending, &rep.ProposalsConfirmed); err != nil {
+		return nil, err
+	}
+	if err := pool.QueryRow(ctx, `
+		SELECT count(*), coalesce(sum(e.amount),0)::text
+		FROM exception e
+		JOIN exception_member em ON em.exception_id = e.exception_id
+		JOIN canonical_event ce ON ce.canonical_id = em.member_id
+		WHERE em.member_type = 'canonical_event' AND e.status NOT IN ('resolved','overridden') AND ce.recon_state = 'matched'`).
+		Scan(&rep.OpenExceptionsOnMatched, &rep.OpenExceptionsINR); err != nil {
+		return nil, err
+	}
+
+	if rep.AutoAcceptedGroups == 0 && rep.ProposalsPending == 0 && rep.ProposalsConfirmed == 0 {
+		return nil, nil
+	}
+	return rep, nil
 }

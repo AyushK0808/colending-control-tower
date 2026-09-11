@@ -151,33 +151,73 @@ scorecards above are from the frozen binary. The fix — the bound as
 this repository, clearly labelled, and the re-measured Seed C figures
 under it are appended below.
 
-### Seed C with level 4 enabled, after the fix (post-freeze)
+### Seed C with level 4 enabled, after the fixes (post-freeze) — measured
 
-The fix landed as the one post-freeze code commit: the bound is now
-`matching.level4.max_partition_candidates` (default 200, set explicitly in
-both ruleset files), `TestLevel4PartitionBoundIsARulesetValue` covers it,
-and the M11 tests are unchanged. In the same commit, `exception.Sync` now
-raises `control_total_mismatch` for declared-vs-received batch breaks
-(`internal/exception/declared_totals.go`) — the second regression below.
+Two labelled post-freeze commits followed. The first made the bound a
+ruleset value (`matching.level4.max_partition_candidates`, default 200)
+and raised declared control-total breaks as exceptions. Re-running level 4
+on Seed C under it produced *real* numbers, and they exposed three more
+problems, which the second commit fixed:
 
-**Not yet re-measured.** The re-run could not be executed at the time of
-the commit: the Docker VM hosting Postgres was wedged by a full disk on
-the development machine. When it is, the expected outcome and the exact
-commands are:
+| Seed C, level 4 on | First re-run (bound fixed) | Second re-run (+ amount gate, evaluator fixed) |
+|---|---|---|
+| Partitions skipped | 0 of 9 | 0 of 9 |
+| Exact / composite (Phase 1) | 4 290 / 334 — identical | 4 290 / 334 — identical |
+| False matches (Phase 1 measure, L1/L2) | 0 | 0 |
+| **Straight-through (Phase 1)** | **94.8 %** ← contaminated | 84.8 % — identical |
+| **Exception coverage (Phase 1)** | **295.5 %** ← contaminated | 100 % — identical |
+| `L4_PROBABLE` auto-accepted groups | 270 | 223 |
+| … of which pair two *different* business events | **3** — false matches at score ≥ 0.86 | **0** |
+| … of which pair a labelled event with an unlabelled bank leg | 53 | 53 |
+| … of which had **unequal amounts** | **47** (54 `amount_mismatch` events among them) | 0 — gated |
+| Auto-accept precision, labelled pairs | 0.986 (214 of 217) | **1.000** (170 of 170) |
+| Proposals pending an approver | 677 (an event could appear in several) | 144 (one per event) |
+| Blended precision / recall (all L4 pairs) | 0.226 / 0.318 | 0.583 / 0.318 |
+| Open exceptions on events level 4 matched | not measured | **446 · ₹114.16 cr** — see below |
 
-```bash
-go run ./cmd/ctl demo --seed c --reset                                   # frozen figures, now +6 control-total exceptions
-go run ./cmd/ctl ruleset activate --file config/ruleset.level4-enabled.yaml --actor anita.fin
-go run ./cmd/ctl reconcile --actor priya.ops                             # expect: 0 partitions skipped
-go run ./cmd/ctl proposals list                                          # the 0.5–0.85 band, awaiting an approver
-go run ./cmd/ctl evaluate --truth truth/seed-c --out reports/eval-seed-c-level4 --seed seed-c-level4
-```
+What the first re-run found, and what changed:
 
-Expected: Phase 1 block bit-identical to Seed C (4 290 / 334 / 0 / 100 % /
-84.8 % / 27 of 27) — the toggle test's guarantee, now non-trivially; the
-`phase2.probable_match_precision` and `_recall` fields non-null; and every
-`L4_PROBABLE` group listed separately from L1/L2 in the ledger. Until the
-numbers are in this table they are not claimed.
+1. **Level 4 auto-reconciled amount mismatches.** 54 pairs whose ground
+   truth is `amount_mismatch` — the same business event, a bank leg ₹10 or
+   ₹500 off — scored above 0.85 and were auto-accepted, because
+   `amount_delta_scaled` is `|Δ| / amount` and a ₹10 delta on ₹1 lakh is
+   0.0001: invisible to the model. That is precisely brief §8's "a
+   low-confidence match is silently treated as reconciled", one level
+   removed. Fixed by a deterministic policy gate in `runLevel4`: a pair
+   with unequal amounts may be *proposed*, never auto-accepted, whatever
+   its score (`TestLevel4NeverAutoAcceptsUnequalAmounts`). The 3 genuine
+   cross-event false matches were all unequal-amount pairs; the gate
+   removed them too.
+2. **Two Phase 1 measures were contaminated by level 4 in the evaluator.**
+   Straight-through counted every `recon_state = matched` row, L4 included
+   (84.8 % → 94.8 %); exception coverage summed every open exception
+   including the 540 whose events level 4 had just matched (→ 295 %). The
+   M11 toggle test only ever checked exact/composite *counts*, so it could
+   not catch this. Fixed: straight-through counts L1/L2 only; coverage
+   counts only exceptions on still-unresolved events. Both now hold at
+   84.8 % / 100 % with level 4 on — the bit-identical property, for every
+   Phase 1 figure, on a live seed with level 4 actually doing something.
+3. **One event could be proposed several times** (677 proposals over ~290
+   events). A proposed pair now claims both events, like an accepted one:
+   one proposal per event, 144 in all.
+
+The 53 unlabelled-side pairs are a bank leg with no `business_event_id`
+(a `-STALE` or `-DUP` reference) paired with an unresolved instruction of
+the same partner, day and amount. Ground truth cannot adjudicate them —
+that is the labelling gap below — so they are excluded from the precision
+figure, not counted as correct. Their count is consistent with Seed C's 59
+`reference_mismatch` injections, which is the case level 4 exists for.
+
+**A gap that is now measured, not fixed: open exceptions on matched
+events.** After level 4 accepted 223 groups, 446 exceptions worth
+₹114.16 cr stayed `open` on events that are now `matched`. This is the
+designed behaviour for a late arrival — an operator closes the exception
+with the match as evidence (`ASSUMPTIONS.md`, late-arrival policy) — but
+at 446 rows it is a queue full of stale work, and nothing in the queue
+view says "this one's event has since matched". It is reported in the
+scorecard's `phase2.level4.open_exceptions_on_matched_events` and belongs
+at the top of the next-work list: a sync-time transition to a
+`superseded_by_match` status, audited, never a silent close.
 
 ## Regression 2 — declared control-total breaks never became exceptions
 
@@ -190,10 +230,13 @@ snapshot, which balances by construction. So the one class the ownership
 table marks non-overridable — the one meant to hold a date closed until
 Finance looks — was never raised for the case brief §4 describes. No date
 closed wrongly on any seed (every date held for other reasons), but a
-worked-down queue would have let one through. Fixed post-freeze as above;
-after the re-run each seed's queue should carry six more exceptions, all
-`control_total_mismatch`, `overridable = false`, with the declared and
-received totals as evidence, and every close decision should name them.
+worked-down queue would have let one through.
+
+**Fixed and re-measured.** `exceptions sync` on Seed C now opens 832
+exceptions: 826 for unresolved events plus **6 `control_total_mismatch`**,
+`overridable = false`, with declared and received totals as evidence; each
+date's hold names them (254 / 278 / 287 blocking, up from 253 / 275 / 285).
+Every other figure on the Seed C scorecard is unchanged.
 
 ## Measurement limitations, stated
 

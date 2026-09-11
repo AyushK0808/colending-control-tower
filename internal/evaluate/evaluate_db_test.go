@@ -2,6 +2,7 @@ package evaluate
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -198,5 +199,64 @@ func TestEvaluateAgainstCommittedSeedATruth(t *testing.T) {
 	}
 	if len(res.ConfusionMatrix) == 0 {
 		t.Error("confusion matrix is empty")
+	}
+}
+
+// TestLevel4LeavesEveryPhase1ScorecardFigureIdentical is the M14 version of
+// the M11 toggle gate, at the level where the Seed C re-run showed it
+// mattered: not the matcher's group counts, but the *scorecard*. The Phase 1
+// block must be byte-for-byte the same with level 4 off and then on — and
+// with level 4 on it must actually have done something, or the property is
+// vacuous.
+func TestLevel4LeavesEveryPhase1ScorecardFigureIdentical(t *testing.T) {
+	ctx, pool := testPool(t)
+	runFullPipelineOverSeedA(t, ctx, pool)
+	truth, err := LoadGroundTruth("../../truth/seed-a/ground-truth.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	off, err := Run(ctx, pool, "seed-a", truth, "t0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if off.Scorecard.Phase2.Level4 != nil {
+		t.Fatalf("level 4 is off; the scorecard must carry no level4 block")
+	}
+
+	// Turn level 4 on with the committed trained model and re-reconcile.
+	spec, err := ruleset.LoadFile("../../config/ruleset.level4-enabled.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules, err := spec.Rules()
+	if err != nil {
+		t.Fatal(err)
+	}
+	far := time.Date(2026, 9, 27, 4, 0, 0, 0, time.UTC)
+	rep, err := match.Reconcile(ctx, pool, rules, "4444444444444444444444444444444444444444444444444444444444444444", "priya.ops", nil, far)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.SkippedPartitions) != 0 {
+		t.Fatalf("level 4 skipped partitions on Seed A: %v — the bound regression is back", rep.SkippedPartitions)
+	}
+
+	on, err := Run(ctx, pool, "seed-a", truth, "t1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l4 := on.Scorecard.Phase2.Level4
+	if l4 == nil || l4.AutoAcceptedGroups == 0 || l4.ProposalsPending == 0 {
+		t.Fatalf("level 4 must have accepted and proposed something for this test to mean anything: %+v", l4)
+	}
+	if l4.AutoAcceptedCrossEvent != 0 {
+		t.Fatalf("%d level-4 auto-accepts pair different business events", l4.AutoAcceptedCrossEvent)
+	}
+
+	a, _ := json.Marshal(off.Scorecard.Phase1)
+	b, _ := json.Marshal(on.Scorecard.Phase1)
+	if string(a) != string(b) {
+		t.Fatalf("Phase 1 block changed with level 4 on:\n off: %s\n on:  %s", a, b)
 	}
 }

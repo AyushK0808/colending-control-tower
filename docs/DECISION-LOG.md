@@ -136,6 +136,11 @@ conversation than a smoothed line that does not.
 
 ## What would be built next (in priority order)
 
+0. **`superseded_by_match` for exceptions whose event later matched** — an
+   audited transition at `exceptions sync`, so a late arrival or a level-4
+   acceptance does not leave a stale open exception (446 of them on Seed C
+   with level 4 on). Never a silent close: the row stays, its status says
+   why, and the match group is the evidence.
 1. **Per-partition audit chains + daily Merkle root** — specified in
    [PHASE2-SCALE.md](PHASE2-SCALE.md); the first thing to build once a real
    multi-tenant workload exists to validate the partition boundary against.
@@ -195,6 +200,34 @@ commit: Sync now also raises the class from `source_batch` where
 `control_total_assertable AND NOT control_total_ok`, keyed by batch, with
 the declared and computed totals as evidence.
 
+**Regression 3 — found by re-measuring the fix for regression 1.** With
+the bound fixed, level 4 finally ran on Seed C, and at `accept_threshold
+0.85` it auto-accepted 54 `amount_mismatch` pairs (a bank leg ₹10–₹500 off
+its instruction: a `|Δ|/amount` feature cannot see a ₹10 delta on ₹1 lakh)
+and 3 pairs across different business events — level-4 false matches.
+Fixed by a deterministic gate, not by retraining: unequal amounts may be
+proposed, never auto-accepted. After it: 0 cross-event accepts, accept
+precision 1.0 over labelled pairs, 223 accepts, 144 proposals.
+
+**Regression 4 — the evaluator let level 4 flatter two Phase 1 figures.**
+Straight-through rate counted every matched row, L4 included (84.8 % →
+94.8 %); exception coverage counted exceptions on events L4 had matched
+(→ 295 %). The M11 "bit-identical" test only compared exact/composite
+counts, so it passed while two other Phase 1 numbers moved. Fixed: STP is
+L1/L2 only, coverage is over still-unresolved events, and both are now
+identical with level 4 on or off on Seed C. This is the most important
+finding in the pass, because it is the exact failure §9's separation rule
+exists to prevent, and it was invisible from inside the unit tests.
+
+**Gap 5 — measured, not fixed: exceptions stay open after a later match.**
+446 exceptions (₹114.16 cr) remained `open` on events level 4 matched. The
+same happens to a late-arriving counterpart matched on a rerun; it is the
+documented late-arrival policy (an operator closes with the match as
+evidence), but nothing in the queue flags it. Now reported in
+`phase2.level4.open_exceptions_on_matched_events`; the fix — an audited
+`superseded_by_match` transition at sync — is the first item under "What
+would be built next".
+
 **Measurement gap — bank-side records without a business event are
 unlabelled.** 71 / 78 / 89 unresolved events per seed have no
 `business_event_id` by construction (orphan reversals, `-DUP`/`-STALE`
@@ -231,11 +264,8 @@ the working tree). The container run should be repeated on a machine with
 disk headroom; it is listed under "What is not done".
 
 **What is not done.** The clean-environment container run (above) did
-not complete. The post-freeze fix for regressions 1 and 2 is committed and
-unit-tested, but its re-measurement on Seed C could not be run: the
-Docker VM hosting Postgres was wedged by the full disk. The exact commands
-are in SCORECARDS.md. The demo video is not recorded at the time of this
-commit; `docs/SUBMISSION.md` carries the script and the six live
+not complete on this machine. The demo video is not recorded at the time
+of this commit; `docs/SUBMISSION.md` carries the script and the six live
 rehearsals, and the README says where the link will go. The UI has no
 surface for level-4 proposals (CLI only). The AI hosted path was tested
 against a fake server and the ollama path against a real local model;

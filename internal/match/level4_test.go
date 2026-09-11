@@ -278,3 +278,56 @@ func TestLevel4PartitionBoundIsARulesetValue(t *testing.T) {
 		t.Fatalf("under the default bound the pair should have been searched and accepted")
 	}
 }
+
+// TestLevel4NeverAutoAcceptsUnequalAmounts is the post-freeze policy gate:
+// a pair whose amounts differ may be proposed, never auto-accepted, no
+// matter how high it scores. The Seed C re-run showed why — 54
+// amount-mismatch pairs auto-reconciled at 0.85, because a ₹10 delta on
+// ₹1 lakh is invisible to a [0,1]-scaled amount feature.
+func TestLevel4NeverAutoAcceptsUnequalAmounts(t *testing.T) {
+	events := twoUnresolvedCandidates(t)
+	events[1].Amount = mustAmount(t, "99990.00") // ₹10 short of the instruction
+	rules := testLevel4Rules(t, true, 0.5, 0.3)
+	rules.Matching.Level4.Weights["amount_delta_scaled"] = 0 // make the model blind to it, as the trained one effectively is
+
+	res, err := Run(events, rules, farClock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range res.Groups {
+		if g.Level == LevelProbable {
+			t.Fatalf("unequal amounts must never be auto-accepted: %+v", g)
+		}
+	}
+	if len(res.Proposals) != 1 {
+		t.Fatalf("expected exactly one proposal for the approver, got %d", len(res.Proposals))
+	}
+	if len(res.Unresolved) != 2 {
+		t.Fatalf("a proposed pair stays unresolved until confirmed, got %d unresolved", len(res.Unresolved))
+	}
+	found := false
+	for _, tr := range res.Trace {
+		if tr.Level == LevelProbable && tr.Decision == DecisionProposed && tr.Evidence["amounts_equal"] == false {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the trace must say the amounts differ; got %+v", res.Trace)
+	}
+
+	// Equal amounts, same model: auto-accepted, as before.
+	events[1].Amount = events[0].Amount
+	res, err = Run(events, rules, farClock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	accepted := false
+	for _, g := range res.Groups {
+		if g.Level == LevelProbable {
+			accepted = true
+		}
+	}
+	if !accepted {
+		t.Fatalf("with equal amounts the same pair should auto-accept")
+	}
+}

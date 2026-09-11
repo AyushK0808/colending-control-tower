@@ -498,16 +498,15 @@ found: [docs/SCORECARDS.md](docs/SCORECARDS.md).
 
 ## Known limitations
 
-- **Level 4 was inert on realistic data at the freeze** — its per-partition
-  candidate bound was a code constant of 60 and every Seed C partition
-  exceeded it. Fixed in the one labelled post-freeze commit (the bound is
-  now a ruleset value); the before and after are in
-  [docs/SCORECARDS.md](docs/SCORECARDS.md).
-- **Declared control-total breaks did not raise exceptions at the freeze**
-  — ingestion flagged them, the Batches view showed them, but the
-  non-overridable `control_total_mismatch` class was only derived from the
-  control equation. Fixed in the same post-freeze commit; see the decision
-  log's honesty pass.
+- **The Seed C cold run found five things**, all written up in
+  [docs/SCORECARDS.md](docs/SCORECARDS.md) and the decision log's honesty
+  pass, four of them fixed in two labelled post-freeze commits: level 4 was
+  inert (a hard-coded bound); declared control-total breaks never became
+  exceptions; level 4 auto-reconciled amount mismatches until a policy gate
+  stopped it; and the evaluator let level 4 flatter two Phase 1 figures.
+  The fifth — exceptions stay open after their event is matched later — is
+  measured (`phase2.level4.open_exceptions_on_matched_events`) and is the
+  first item on the next-work list.
 - There is no UI for level-4 proposals; `ctl proposals list|confirm` is the
   only surface.
 - `ctl reconcile --business-date D` scopes the *report* to D; the candidate

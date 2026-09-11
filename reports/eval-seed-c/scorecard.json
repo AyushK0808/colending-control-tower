@@ -1,6 +1,6 @@
 {
   "seed": "seed-c",
-  "generated_at": "2026-09-11T04:48:56Z",
+  "generated_at": "2026-09-11T06:49:54Z",
   "phase1": {
     "exact_match_rate": {
       "count": 4290,
@@ -31,9 +31,9 @@
     "time_to_detect": null,
     "performance_and_cost": {
       "runs": 7,
-      "total_dataset_size": 18028,
-      "total_run_time_ms": 28162,
-      "peak_memory_bytes": 130620848,
+      "total_dataset_size": 18034,
+      "total_run_time_ms": 65982,
+      "peak_memory_bytes": 130599352,
       "test_environment": "go1.26.0 windows/amd64, 12 CPU(s)"
     }
   }

@@ -367,13 +367,24 @@ func (r *runner) runLevel4() {
 		return scored[i].b.CanonicalID < scored[j].b.CanonicalID
 	})
 
-	consumed := map[string]bool{}
+	consumed := map[string]bool{} // claimed by an accepted group or a proposal
+	accepted := map[string]bool{} // left the unresolved set
 	for _, p := range scored {
 		if consumed[p.a.CanonicalID] || consumed[p.b.CanonicalID] {
 			continue
 		}
+		// Deterministic policy gate, brief §6: a probable match may propose a
+		// relationship between two records whose amounts differ — that is
+		// often exactly the relationship an amount_mismatch exception is
+		// about — but it may never auto-accept one. Reconciling unequal
+		// amounts is a person's decision with the evidence in front of them,
+		// not a score's. Found by the Seed C re-run after v1.0.0-freeze: at
+		// accept_threshold 0.85 the model auto-accepted 54 amount-mismatch
+		// pairs, because a ₹10 delta on ₹1 lakh scales to 0.0001 and the
+		// amount feature cannot see it. See docs/SCORECARDS.md.
+		autoAcceptable := p.a.Amount.Equal(p.b.Amount)
 		switch {
-		case p.s >= cfg.AcceptThreshold:
+		case p.s >= cfg.AcceptThreshold && autoAcceptable:
 			roleA, roleB := roleFor(p.a), roleFor(p.b)
 			members := []Member{{CanonicalID: p.a.CanonicalID, Role: roleA}, {CanonicalID: p.b.CanonicalID, Role: roleB}}
 			sort.Slice(members, func(i, j int) bool { return members[i].CanonicalID < members[j].CanonicalID })
@@ -388,6 +399,8 @@ func (r *runner) runLevel4() {
 			r.result.Groups = append(r.result.Groups, g)
 			consumed[p.a.CanonicalID] = true
 			consumed[p.b.CanonicalID] = true
+			accepted[p.a.CanonicalID] = true
+			accepted[p.b.CanonicalID] = true
 
 		case p.s >= cfg.ProposeThreshold:
 			r.result.Proposals = append(r.result.Proposals, Proposal{
@@ -395,19 +408,27 @@ func (r *runner) runLevel4() {
 				CanonicalA: p.a.CanonicalID, CanonicalB: p.b.CanonicalID,
 				Score: p.s, Features: p.features, Threshold: cfg.ProposeThreshold,
 			})
-			r.decline(SubjectCanonicalEvent, p.a.CanonicalID, LevelProbable, DecisionProposed,
-				fmt.Sprintf("scored %.4f against %s, in [%.4f, %.4f) — requires an approver's confirmation, not auto-accepted",
-					p.s, p.b.CanonicalID, cfg.ProposeThreshold, cfg.AcceptThreshold),
-				map[string]any{"score": p.s, "features": p.features, "paired_with": p.b.CanonicalID})
+			why := fmt.Sprintf("scored %.4f against %s, in [%.4f, %.4f) — requires an approver's confirmation, not auto-accepted",
+				p.s, p.b.CanonicalID, cfg.ProposeThreshold, cfg.AcceptThreshold)
+			if !autoAcceptable {
+				why = fmt.Sprintf("scored %.4f against %s, above accept_threshold %.4f, but the amounts differ (%s vs %s) — a probable match never auto-reconciles unequal amounts; proposed for an approver",
+					p.s, p.b.CanonicalID, cfg.AcceptThreshold, p.a.Amount, p.b.Amount)
+			}
+			r.decline(SubjectCanonicalEvent, p.a.CanonicalID, LevelProbable, DecisionProposed, why,
+				map[string]any{"score": p.s, "features": p.features, "paired_with": p.b.CanonicalID, "amounts_equal": autoAcceptable})
+			// A proposed pair is consumed too: one candidate, one proposal,
+			// so an approver never sees the same event proposed twice.
+			consumed[p.a.CanonicalID] = true
+			consumed[p.b.CanonicalID] = true
 		}
 	}
 
-	if len(consumed) == 0 {
+	if len(accepted) == 0 {
 		return
 	}
 	var remaining []UnresolvedState
 	for _, u := range r.result.Unresolved {
-		if !consumed[u.CanonicalID] {
+		if !accepted[u.CanonicalID] {
 			remaining = append(remaining, u)
 		}
 	}
