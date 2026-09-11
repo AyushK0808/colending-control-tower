@@ -79,7 +79,23 @@ type Level4Config struct {
 	// score, contributing fields, and threshold" requirement.
 	Weights map[string]float64 `json:"weights"`
 	Bias    float64            `json:"bias"`
+	// MaxPartitionCandidates bounds how many unresolved events one
+	// (partner, business_date) partition may contribute to level 4's
+	// pairwise search; a larger partition is skipped and reported. Zero
+	// means the default (DefaultLevel4MaxPartitionCandidates). It was a code
+	// constant of 60 until the M14 cold run showed every real partition
+	// exceeds that after a full day's run — a bound on a financial rule's
+	// reach belongs in the ruleset, where raising it is an audited
+	// activation rather than a code change.
+	MaxPartitionCandidates int `json:"max_partition_candidates"`
 }
+
+// DefaultLevel4MaxPartitionCandidates applies when
+// matching.level4.max_partition_candidates is omitted or zero. 200 covers
+// the unresolved population of one partner-day at Seed A/B/C volume
+// (66–111 observed) with headroom, at a worst case of ~20 000 cheap
+// pairwise feature evaluations per partition.
+const DefaultLevel4MaxPartitionCandidates = 200
 
 // Canonical carries the decisions that turn a source record into a canonical
 // event: how a customer surrogate is derived when no source supplies one, and
@@ -220,6 +236,9 @@ func decodeRules(canonical []byte, source string) (Rules, error) {
 		}
 		if len(l4.Weights) == 0 {
 			return Rules{}, fmt.Errorf("ruleset: matching.level4.enabled=true requires a trained weights map")
+		}
+		if l4.MaxPartitionCandidates < 0 {
+			return Rules{}, fmt.Errorf("ruleset: matching.level4.max_partition_candidates must not be negative, got %d", l4.MaxPartitionCandidates)
 		}
 	}
 	return r, nil

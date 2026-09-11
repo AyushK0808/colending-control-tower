@@ -266,17 +266,27 @@ func score(cfg ruleset.Level4Config, features map[string]float64) (float64, map[
 
 func sigmoid(z float64) float64 { return 1.0 / (1.0 + math.Exp(-z)) }
 
-// level4MaxPartitionSize bounds how many unresolved candidates a single
-// (partner, business_date) partition may contribute to level 4's pairwise
-// search. Without a partition-local bound, comparing every unresolved event
-// against every other one system-wide is quadratic in the *whole*
-// unresolved population — exactly the failure mode
+// level4MaxPartitionSize returns the bound on how many unresolved
+// candidates a single (partner, business_date) partition may contribute to
+// level 4's pairwise search. Without a partition-local bound, comparing
+// every unresolved event against every other one system-wide is quadratic
+// in the *whole* unresolved population — exactly the failure mode
 // maxCandidatePoolSize/SkippedPartitions already guards against for
 // composite search, and level 4's per-pair cost (several float features,
 // including a Jaro-Winkler string comparison) is higher per comparison than
 // composite's arithmetic, so the same discipline matters more here, not
 // less.
-const level4MaxPartitionSize = 60
+//
+// The bound is a ruleset value (matching.level4.max_partition_candidates),
+// not a constant: it was 60, hard-coded, at the v1.0.0-freeze tag, and the
+// Seed C cold run showed every real partition (66–111 candidates) exceeded
+// it, leaving level 4 inert. See docs/SCORECARDS.md.
+func level4MaxPartitionSize(cfg ruleset.Level4Config) int {
+	if cfg.MaxPartitionCandidates > 0 {
+		return cfg.MaxPartitionCandidates
+	}
+	return ruleset.DefaultLevel4MaxPartitionCandidates
+}
 
 type scoredPair struct {
 	a, b     canonical.Event
@@ -323,9 +333,9 @@ func (r *runner) runLevel4() {
 	for _, key := range keys {
 		candidates := partitions[key]
 		sort.Slice(candidates, func(i, j int) bool { return candidates[i].CanonicalID < candidates[j].CanonicalID })
-		if len(candidates) > level4MaxPartitionSize {
+		if bound := level4MaxPartitionSize(cfg); len(candidates) > bound {
 			r.result.SkippedPartitions = append(r.result.SkippedPartitions,
-				fmt.Sprintf("level4:%s|%s (%d candidates > %d bound)", key.partner, key.businessDate, len(candidates), level4MaxPartitionSize))
+				fmt.Sprintf("level4:%s|%s (%d candidates > %d bound)", key.partner, key.businessDate, len(candidates), bound))
 			continue
 		}
 		for i := range candidates {

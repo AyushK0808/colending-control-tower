@@ -226,3 +226,55 @@ func cloneEvents(events []canonical.Event) []canonical.Event {
 	copy(out, events)
 	return out
 }
+
+// TestLevel4PartitionBoundIsARulesetValue is the post-freeze regression
+// test for what the Seed C cold run found: the per-partition candidate
+// bound was a code constant of 60 and every real partition exceeded it, so
+// level 4 never ran. The bound now comes from
+// matching.level4.max_partition_candidates; omitted means the default (200).
+// A partition over the bound is skipped and reported, never searched
+// partially; one under it is searched.
+func TestLevel4PartitionBoundIsARulesetValue(t *testing.T) {
+	events := twoUnresolvedCandidates(t)
+
+	// Bound of 1: the two-candidate partition is over it → skipped, reported.
+	rules := testLevel4Rules(t, true, 0.5, 0.3)
+	rules.Matching.Level4.MaxPartitionCandidates = 1
+	res, err := Run(events, rules, farClock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.SkippedPartitions) != 1 || len(res.Proposals) != 0 {
+		t.Fatalf("bound 1 should skip the partition and report it: skipped=%v proposals=%d", res.SkippedPartitions, len(res.Proposals))
+	}
+	for _, g := range res.Groups {
+		if g.Level == LevelProbable {
+			t.Fatalf("a skipped partition must not produce an L4 group")
+		}
+	}
+	if len(res.Unresolved) != 2 {
+		t.Fatalf("a skipped partition leaves its events unresolved, got %d", len(res.Unresolved))
+	}
+
+	// Omitted (zero): the default applies and the partition is searched.
+	rules.Matching.Level4.MaxPartitionCandidates = 0
+	if got := level4MaxPartitionSize(rules.Matching.Level4); got != ruleset.DefaultLevel4MaxPartitionCandidates {
+		t.Fatalf("zero must mean the default %d, got %d", ruleset.DefaultLevel4MaxPartitionCandidates, got)
+	}
+	res, err = Run(events, rules, farClock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.SkippedPartitions) != 0 {
+		t.Fatalf("under the default bound nothing should be skipped: %v", res.SkippedPartitions)
+	}
+	found := false
+	for _, g := range res.Groups {
+		if g.Level == LevelProbable {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("under the default bound the pair should have been searched and accepted")
+	}
+}

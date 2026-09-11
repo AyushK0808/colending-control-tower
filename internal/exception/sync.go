@@ -28,8 +28,9 @@ type Report struct {
 // It reads three existing facts, never inventing a new decision:
 //
 //   - canonical_event.recon_state = 'unresolved' — M5's authoritative state;
-//   - ingest_finding — duplicate business events and control-total gaps M3
-//     already recorded;
+//   - ingest_finding — duplicate business events M3 already recorded;
+//   - source_batch — declared-vs-received control-total breaks M3 already
+//     recorded (control_total_assertable AND NOT control_total_ok);
 //   - control_total_snapshot — M5's post-run control-equation assertion,
 //     per batch.
 //
@@ -80,6 +81,26 @@ func Sync(ctx context.Context, pool *pgxpool.Pool, ownership OwnershipTable, rul
 	}
 	for _, b := range breaks {
 		opened, err := openControlTotalException(ctx, pool, b, entry, ruleVersion, actor, rep.RunID, now)
+		if err != nil {
+			return rep, err
+		}
+		if opened {
+			rep.Opened++
+			rep.ControlTotal++
+		} else {
+			rep.AlreadyOpen++
+		}
+	}
+
+	// Declared-vs-received control-total breaks recorded at ingestion — the
+	// case brief §4's control_total_mismatch class actually describes.
+	// Added after the M14 cold run found this class was never raised for it.
+	declared, err := declaredTotalBreaks(ctx, pool)
+	if err != nil {
+		return rep, err
+	}
+	for _, b := range declared {
+		opened, err := openDeclaredTotalException(ctx, pool, b, entry, ruleVersion, actor, rep.RunID, now)
 		if err != nil {
 			return rep, err
 		}

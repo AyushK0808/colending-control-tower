@@ -119,6 +119,13 @@ matching:
     # at 0.5 does not earn auto-accept at 0.5 on unseen data.
     accept_threshold: 0.85
     propose_threshold: 0.5
+    # Per-(partner, business_date) candidate bound for the pairwise search.
+    # A larger partition is skipped and reported, never searched partially.
+    # Was a code constant of 60 at v1.0.0-freeze; the Seed C cold run found
+    # every real partition holds 66–111 unresolved candidates after a full
+    # day's run, so level 4 never ran at all. 0 means the built-in default
+    # (200). See docs/SCORECARDS.md.
+    max_partition_candidates: 200
     weights:
       amount_delta_scaled: -4.828222
       date_delta_scaled: -0.455647
