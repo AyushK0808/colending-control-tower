@@ -8,9 +8,11 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"colending/internal/assist"
 	"colending/internal/audit"
 	"colending/internal/authz"
 	"colending/internal/buildinfo"
+	"colending/internal/llm"
 )
 
 // Server owns the HTTP surface.
@@ -22,20 +24,31 @@ type Server struct {
 	throttle *loginThrottle
 	counters *requestCounters
 
+	// ai is the M12 assist service. Never nil: with no option given it wraps
+	// the null provider, so every AI route answers "disabled" rather than
+	// panicking.
+	ai        *assist.Service
+	aiTimeout time.Duration
+
 	handler http.Handler
 }
 
 // New wires the server. The routing table below is the authorisation policy:
 // every API route states the permission it demands, so a route added without
 // one is visible in review rather than silently public.
-func New(pool *pgxpool.Pool, users *authz.PostgresProvider, tokens *authz.TokenIssuer, log *slog.Logger) *Server {
+func New(pool *pgxpool.Pool, users *authz.PostgresProvider, tokens *authz.TokenIssuer, log *slog.Logger, opts ...Option) *Server {
 	s := &Server{
-		pool:     pool,
-		users:    users,
-		tokens:   tokens,
-		log:      log,
-		throttle: newLoginThrottle(),
-		counters: &requestCounters{},
+		pool:      pool,
+		users:     users,
+		tokens:    tokens,
+		log:       log,
+		throttle:  newLoginThrottle(),
+		counters:  &requestCounters{},
+		ai:        assist.New(llm.Null{}),
+		aiTimeout: 20 * time.Second,
+	}
+	for _, opt := range opts {
+		opt(s)
 	}
 
 	mux := http.NewServeMux()
@@ -68,6 +81,13 @@ func New(pool *pgxpool.Pool, users *authz.PostgresProvider, tokens *authz.TokenI
 	mux.HandleFunc("POST /api/exceptions/{id}/comment", requireJSON(s.requirePermission(authz.PermAct, s.handleExceptionComment)))
 	mux.HandleFunc("POST /api/exceptions/{id}/override", requireJSON(s.requirePermission(authz.PermAct, s.handleExceptionOverride)))
 	mux.HandleFunc("POST /api/close", requireJSON(s.requirePermission(authz.PermClose, s.handleClose)))
+
+	// AI assist (M12). Reads only: narration and clustering take what the
+	// engine recorded and return labelled text. The literal /clusters path
+	// wins over /{id} under the standard mux's specificity rule.
+	mux.HandleFunc("GET /api/ai/status", s.requirePermission(authz.PermRead, s.handleAIStatus))
+	mux.HandleFunc("GET /api/exceptions/clusters", s.requirePermission(authz.PermRead, s.handleExceptionClusters))
+	mux.HandleFunc("GET /api/exceptions/{id}/narrative", s.requirePermission(authz.PermRead, s.handleExceptionNarrative))
 
 	// Ledger, batches and the evaluation scorecard — read surface, available
 	// to every authenticated role.

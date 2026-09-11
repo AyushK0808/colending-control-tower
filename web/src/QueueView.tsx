@@ -5,8 +5,11 @@ import {
   api,
   formatINR,
   formatTs,
+  type AIStatus,
+  type ClusterSet,
   type ExceptionDetail,
   type ExceptionRecord,
+  type Narrative,
   type Session,
 } from "./api";
 
@@ -20,6 +23,11 @@ export function QueueView({ session, onOpenExceptionsChanged }: { session: Sessi
   const [status, setStatus] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  const [ai, setAi] = useState<AIStatus | null>(null);
+
+  useEffect(() => {
+    api.aiStatus().then(setAi).catch(() => setAi(null));
+  }, []);
 
   const load = useCallback(async () => {
     try {
@@ -122,12 +130,196 @@ export function QueueView({ session, onOpenExceptionsChanged }: { session: Sessi
         </div>
       </div>
 
-      {selected && <ExceptionDetailPanel id={selected} session={session} onChanged={refreshAll} />}
+      <ThemesPanel ai={ai} onPick={(id) => setSelected(id)} />
+
+      {selected && <ExceptionDetailPanel id={selected} session={session} onChanged={refreshAll} ai={ai} />}
     </>
   );
 }
 
-function ExceptionDetailPanel({ id, session, onChanged }: { id: string; session: Session; onChanged: () => void }) {
+/**
+ * AI provenance line, brief §6: model name, version, latency, confidence —
+ * and, when there is no model, exactly that.
+ */
+function AIProvenance({
+  source,
+  provider,
+  model,
+  latency_ms,
+  detail,
+}: {
+  source: string;
+  provider: string;
+  model: string;
+  latency_ms: number;
+  detail?: string;
+}) {
+  if (source === "disabled") {
+    return <p className="dim small">AI disabled — deterministic mode. Shown: the engine's own recorded cause.</p>;
+  }
+  return (
+    <p className="dim small">
+      <span className={`badge ${source === "model" ? "role-approver" : "role-auditor"}`}>{source}</span>{" "}
+      {source === "model" ? (
+        <>
+          {provider} · <code>{model}</code> · {latency_ms} ms
+        </>
+      ) : (
+        <>
+          deterministic fallback
+          {model ? (
+            <>
+              {" "}
+              (asked {provider} · <code>{model}</code>, {latency_ms} ms)
+            </>
+          ) : null}
+          {detail && <> — {detail}</>}
+        </>
+      )}
+    </p>
+  );
+}
+
+/**
+ * Job 2: themes over the open queue. With a model configured the themes are
+ * the model's, validated (every id must be one it was shown, none twice);
+ * without one they are the same (partner, classification) grouping the
+ * partner-trend view aggregates on.
+ */
+function ThemesPanel({ ai, onPick }: { ai: AIStatus | null; onPick: (id: string) => void }) {
+  const [set, setSet] = useState<ClusterSet | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const run = useCallback(async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setSet(await api.exceptionClusters("open"));
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "could not cluster the queue");
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
+  return (
+    <div className="panel">
+      <div className="panel-head">
+        <h2>Themes across open exceptions</h2>
+        <div className="row">
+          <p className="dim small" style={{ margin: 0 }}>
+            {ai ? (ai.enabled ? `${ai.provider} · ${ai.model}` : "AI disabled — deterministic mode") : ""}
+          </p>
+          <button onClick={run} disabled={busy}>
+            {busy ? "clustering…" : set ? "Re-cluster" : "Cluster open exceptions"}
+          </button>
+        </div>
+      </div>
+      {(set || error) && (
+        <div className="panel-body">
+          {error && (
+            <div className="notice error" role="alert">
+              {error}
+            </div>
+          )}
+          {set && (
+            <>
+              <AIProvenance {...set} />
+              {set.clusters.length === 0 && <p className="dim small">No open exceptions to cluster.</p>}
+              <ul>
+                {set.clusters.map((c) => (
+                  <li key={c.theme} className="small">
+                    <b>{c.theme}</b> <span className="dim">({c.exception_ids.length})</span> — {c.rationale}
+                    <div className="mono small">
+                      {c.exception_ids.map((id) => (
+                        <button key={id} className="link" onClick={() => onPick(id)} style={{ marginRight: 6 }}>
+                          {id}
+                        </button>
+                      ))}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Job 1: root-cause narration for one exception, from minimised input. */
+function NarrativePanel({ id, ai }: { id: string; ai: AIStatus | null }) {
+  const [n, setN] = useState<Narrative | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const run = useCallback(async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setN(await api.exceptionNarrative(id));
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "could not narrate");
+    } finally {
+      setBusy(false);
+    }
+  }, [id]);
+
+  useEffect(() => {
+    setN(null);
+    setError(null);
+  }, [id]);
+
+  return (
+    <>
+      <h3>AI-assisted narration</h3>
+      <p className="dim small">
+        The model sees a minimised, structured view of this exception — never a raw record — and its
+        answer is validated against a typed schema and policy gates before it is shown. It is
+        commentary beside the engine's cause, never a decision.
+      </p>
+      {!n && (
+        <button onClick={run} disabled={busy}>
+          {busy ? "asking…" : ai?.enabled ? `Narrate with ${ai.provider}` : "Show deterministic narration"}
+        </button>
+      )}
+      {error && (
+        <div className="notice error" role="alert">
+          {error}
+        </div>
+      )}
+      {n && (
+        <>
+          <AIProvenance {...n} />
+          <p>
+            <b>Summary</b>: {n.summary}
+          </p>
+          <p>
+            <b>Likely cause</b>: {n.likely_cause}
+          </p>
+          <p>
+            <b>Suggested check</b>: {n.suggested_action}
+          </p>
+          <p className="dim small">confidence {n.confidence.toFixed(2)}</p>
+        </>
+      )}
+    </>
+  );
+}
+
+function ExceptionDetailPanel({
+  id,
+  session,
+  onChanged,
+  ai,
+}: {
+  id: string;
+  session: Session;
+  onChanged: () => void;
+  ai: AIStatus | null;
+}) {
   const [detail, setDetail] = useState<ExceptionDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [comment, setComment] = useState("");
@@ -238,6 +430,8 @@ function ExceptionDetailPanel({ id, session, onChanged }: { id: string; session:
           <b>Overridable</b>: {ex.Overridable ? "yes" : "NO — close remains blocked (brief §7 ownership table)"}
         </p>
         <pre className="mono small">{JSON.stringify(ex.Evidence, null, 2)}</pre>
+
+        <NarrativePanel id={id} ai={ai} />
 
         <h3>Affected records</h3>
         <ul>

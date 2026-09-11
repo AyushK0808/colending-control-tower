@@ -46,6 +46,9 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, "# TYPE colending_db_up gauge\n")
 	fmt.Fprintf(w, "colending_db_up %d\n\n", dbUp)
 
+	// AI counters need no database; they are reported even in degraded mode.
+	s.writeAIMetrics(w)
+
 	if dbUp == 0 {
 		// Degraded mode: the process is still up and still answers /metrics —
 		// brief §8's degraded-mode control — it just cannot report the

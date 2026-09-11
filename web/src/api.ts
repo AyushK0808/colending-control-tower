@@ -155,6 +155,47 @@ export interface CloseDecision {
   NoOp: boolean;
 }
 
+export type AISource = "model" | "fallback" | "disabled";
+
+export interface AIStatus {
+  enabled: boolean;
+  provider: string;
+  model: string;
+  mode: string;
+  stats: { calls: number; transport_errors: number; schema_failures: number; policy_rejects: number };
+}
+
+export interface Narrative {
+  exception_id: string;
+  summary: string;
+  likely_cause: string;
+  suggested_action: string;
+  confidence: number;
+  source: AISource;
+  provider: string;
+  model: string;
+  latency_ms: number;
+  detail?: string;
+}
+
+export interface Cluster {
+  theme: string;
+  rationale: string;
+  exception_ids: string[];
+  partner_code?: string;
+  classification?: string;
+}
+
+export interface ClusterSet {
+  clusters: Cluster[];
+  input_count: number;
+  source: AISource;
+  provider: string;
+  model: string;
+  latency_ms: number;
+  detail?: string;
+}
+
 export class ApiError extends Error {
   readonly status: number;
   constructor(status: number, message: string) {
@@ -250,6 +291,13 @@ export const api = {
       `/api/exceptions/${encodeURIComponent(id)}/override`,
       { reason, approver_user_id: approverUserId ?? "" },
     ),
+
+  aiStatus: () => request<AIStatus>("/api/ai/status"),
+
+  exceptionNarrative: (id: string) => request<Narrative>(`/api/exceptions/${encodeURIComponent(id)}/narrative`),
+
+  exceptionClusters: (status?: string) =>
+    request<ClusterSet>(`/api/exceptions/clusters${status ? `?status=${encodeURIComponent(status)}` : ""}`),
 
   close: (businessDate: string) => postJSON<CloseDecision>("/api/close", { business_date: businessDate }),
 

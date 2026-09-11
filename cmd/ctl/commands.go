@@ -11,11 +11,13 @@ import (
 	"os"
 	"time"
 
+	"colending/internal/assist"
 	"colending/internal/audit"
 	"colending/internal/authz"
 	"colending/internal/clock"
 	"colending/internal/config"
 	"colending/internal/httpapi"
+	"colending/internal/llm"
 	"colending/internal/match"
 	"colending/internal/ruleset"
 	"colending/internal/store"
@@ -330,9 +332,17 @@ func runServe(ctx context.Context, args []string) error {
 		return err
 	}
 
+	ai := llm.FromEnv(env)
+	if ai.Enabled() {
+		log.Info("ai assist enabled", "provider", ai.Name(), "model", ai.Model(), "timeout", env.AITimeout.String())
+	} else {
+		log.Info("ai assist disabled — deterministic mode")
+	}
+
 	srv := &http.Server{
-		Addr:              env.HTTPAddr,
-		Handler:           httpapi.New(pool, authz.NewPostgresProvider(pool), tokens, log).Handler(),
+		Addr: env.HTTPAddr,
+		Handler: httpapi.New(pool, authz.NewPostgresProvider(pool), tokens, log,
+			httpapi.WithAssist(assist.New(ai), env.AITimeout)).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,

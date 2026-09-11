@@ -178,3 +178,43 @@ func TestKnownReadRoutesRespond(t *testing.T) {
 		}
 	}
 }
+
+// TestAIRoutesAnswerDisabledWithNoProvider is M12's first exit gate: with no
+// API key and no provider configured, every AI surface still answers, and
+// says "AI disabled — deterministic mode" rather than erroring — and
+// /metrics reports the counters at zero.
+func TestAIRoutesAnswerDisabledWithNoProvider(t *testing.T) {
+	ts, _ := testServer(t)
+	cookie := loginCookie(t, ts, "sameer.audit", "auditor-demo-2026") // read-only role is enough
+
+	get := func(path string) (int, string) {
+		req, err := http.NewRequest(http.MethodGet, ts.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Cookie", cookie)
+		resp, err := ts.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(body)
+	}
+
+	if code, body := get("/api/ai/status"); code != http.StatusOK || !bytes.Contains([]byte(body), []byte(`"enabled":false`)) ||
+		!bytes.Contains([]byte(body), []byte("AI disabled — deterministic mode")) {
+		t.Fatalf("/api/ai/status: %d %s", code, body)
+	}
+	if code, body := get("/api/exceptions/clusters"); code != http.StatusOK || !bytes.Contains([]byte(body), []byte(`"source":"disabled"`)) {
+		t.Fatalf("/api/exceptions/clusters: %d %s", code, body)
+	}
+	if code, _ := get("/api/exceptions/does-not-exist/narrative"); code != http.StatusNotFound {
+		t.Fatalf("narrative for an unknown exception: %d", code)
+	}
+	if code, body := get("/metrics"); code != http.StatusOK ||
+		!bytes.Contains([]byte(body), []byte(`colending_ai_enabled{provider="null",model=""} 0`)) ||
+		!bytes.Contains([]byte(body), []byte(`colending_ai_failures_total{kind="schema"} 0`)) {
+		t.Fatalf("/metrics: %d %s", code, body)
+	}
+}

@@ -2,7 +2,7 @@
 
 Trade-offs made, alternatives rejected, and what would come next — brief
 §10's stretch-submission requirement. Ordered roughly by when each decision
-landed (M0 → M11), not by importance.
+landed (M0 → M12), not by importance.
 
 ## Trade-offs and rejected alternatives
 
@@ -66,14 +66,52 @@ this boundary holding, so it holds structurally (a separate package, a
 separate directory `truth/` never read by `ctl ingest`/`canonicalize`/
 `reconcile`), not by convention.
 
+**One OpenAI-compatible client for every model backend, not one adapter
+per vendor (M12).** OpenRouter, Groq and Ollama all accept the same
+chat-completions shape, so `internal/llm` has one HTTP client and three
+configurations. Rejected: a per-provider adapter each with its own
+request/response types. The reviewer's zero-cost `ollama` path and the
+demo's hosted path now exercise byte-identical code, which is the only way
+"it works without a key" is a claim about the same software rather than a
+sibling of it. The cost is that a vendor-specific feature (structured
+outputs with a JSON schema, say) is not used — and it is not needed, because
+every reply is schema-validated on this side of the wire regardless.
+
+**Model output is validated and gated in Go, never trusted from the prompt
+(M12).** The system prompt tells the model not to recommend altering a
+source record; `internal/assist.gateNarrative` refuses the reply if it does
+anyway. The prompt asks for JSON of one shape; `decodeStrict` refuses
+unknown fields and trailing prose. Rejected: relying on prompt compliance
+and a lenient parser. A prompt is a request; a gate is a control. The
+brief's phrase is "deterministic policy gates", and a policy that lives only
+in a prompt is neither deterministic nor a gate.
+
+**The AI packages have no path to a database write, proven by the
+toolchain (M12).** `TestNoDatabaseDependency` runs `go list -deps` over
+`internal/llm` and `internal/assist` and fails on any dependency that is
+pgx, `internal/store`, `internal/audit`, or any package with a write path.
+Rejected: a code-review convention ("don't import pgx there"). Conventions
+drift; an indirect import through a helper package is invisible to grep and
+visible to the dependency graph.
+
+**AI results are commentary beside the engine's cause, never a replacement
+for it.** The exception detail panel shows `cause`, `cause_confidence` and
+`next_action` from `internal/exception` first, and the narration below it
+labelled with its source, provider, model and latency. Rejected: letting a
+high-confidence narration replace the engine's text, or feeding narration
+into `cause`. A model's confidence number is its own opinion of itself, and
+the brief's separation rule is that Phase 2 output must be visibly separate
+from Phase 1 output, which a merged field would violate.
+
 ## What would be built next (in priority order)
 
-1. **M12 AI assist** (root-cause narration, exception clustering) — read-only
-   with respect to financial state per the brief's Phase 2 rule; deferred
-   because M8–M11 already demonstrate the harder, higher-stakes half of
-   Phase 2 (a working probable-match model with a provable deterministic
-   fallback), and AI narration is additive polish on top of a queue that
-   already carries evidence and cause.
+1. **Prioritisation model + partner trends (M13, brief §7 Phase 2)** —
+   value, age, customer impact, close dependency, recurrence, regulatory
+   relevance, weights in config, an explanation per exception relative to
+   its neighbours, and partner-level trends by class over time above the
+   current priority-band heuristic (`internal/exception.priorityFor`).
+   M12's deterministic clustering already groups on the same
+   `(partner, classification)` axis the trend view will aggregate on.
 2. **Per-partition audit chains + daily Merkle root** — specified in
    [PHASE2-SCALE.md](PHASE2-SCALE.md); the first thing to build once a real
    multi-tenant workload exists to validate the partition boundary against.
@@ -81,10 +119,9 @@ separate directory `truth/` never read by `ctl ingest`/`canonicalize`/
    an approver's `user_id` as a text field; a picker constrained to identities
    holding the approve permission (excluding the acting operator) would close
    the last rough edge in the segregation-of-duties flow.
-4. **Prioritisation model (brief §7 Phase 2)** — value, age, customer impact,
-   close dependency, recurrence, regulatory relevance, feeding a transparent,
-   explainable ranking above the current priority-band heuristic
-   (`internal/exception.priorityFor`).
+4. **A UI surface for level-4 proposals** — `ctl proposals list|confirm`
+   is the only path today; an approver-gated screen would let the confirm
+   flow be demonstrated without a terminal.
 
 ## Security, privacy, model-risk and abuse (brief §10, stretch)
 
@@ -155,6 +192,21 @@ listing or confirming level-4 proposals — only `ctl proposals list` and
 `ctl proposals confirm --id <id> --actor <approver>`. The confirmation path
 itself is fully built, tested, and audited; only its operator-facing screen
 is future work.
+
+**Model risk (M12, built).** The second and last place a model touches the
+system, and the only place a *language* model does: `internal/assist`'s two
+jobs. Full detail is in [AI-DISCLOSURE.md](../AI-DISCLOSURE.md). The risk
+posture in one paragraph: the model cannot write (structural, tested),
+cannot be shown a raw record (the minimisation function is one reviewable
+function, `httpapi.minimiseException`), cannot reach a screen unvalidated
+(typed schema, policy gates, fallback), cannot hide its provenance (source,
+provider, model, latency, confidence on every result), and cannot be
+depended on (the `null` provider is the default, and every test runs under
+it). What remains is the residual risk any narration carries: a fluent,
+plausible, wrong explanation that an operator believes. The mitigation is
+placement and labelling — the engine's own cause is always shown first and
+the narration is always marked as a model's — and the honest statement
+that this is a mitigation, not an elimination.
 
 **Abuse.** The exception override and close-decision endpoints are the two
 surfaces with real leverage over a business outcome, and both are role-gated

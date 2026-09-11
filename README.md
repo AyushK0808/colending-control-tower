@@ -16,9 +16,11 @@ metrics, the evaluation harness (scorecard against generator ground truth,
 Seed A and Seed B), and the full operator UI (ledger, batches, exception
 queue, close, audit, metrics) are working — that is the brief's mandatory
 gate, M0 through M9. The Phase 2 stretch — architecture and scale design
-(M10) and level 4 probable matching (M11) — is also in. Remaining Phase 2
-work (AI-assisted root-cause narration and prioritisation) is unbuilt; `ctl`
-reports the milestone for every command that is not yet implemented. See
+(M10), level 4 probable matching (M11), and AI-assisted root-cause narration
+and exception clustering behind a swappable, read-only model provider (M12)
+— is also in. Remaining Phase 2 work (the six-factor prioritisation model
+and partner trends) is unbuilt; `ctl` reports the milestone for every
+command that is not yet implemented. See
 [docs/BUILD-PHASES.md](docs/BUILD-PHASES.md) for the milestone plan,
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how Phase 1 fits together,
 and [docs/PHASE2-SCALE.md](docs/PHASE2-SCALE.md) for the 10M-events/day
@@ -85,8 +87,31 @@ go run ./cmd/ctl proposals list|confirm --id … --actor …
 go run ./cmd/ctl serve --addr :8080      serve the API and embedded UI
 ```
 
+The HTTP API adds `GET /api/ai/status`, `GET /api/exceptions/{id}/narrative`
+and `GET /api/exceptions/clusters` for M12; all three are reads.
+
 `go run ./cmd/ctl` with no arguments lists every command, including the ones not
 yet implemented and the milestone that will deliver them.
+
+### AI assistance (optional)
+
+Off by default. Every AI surface then reads "AI disabled — deterministic
+mode" and the product is complete without it. To turn it on, set
+`AI_PROVIDER` in `.env`:
+
+```bash
+AI_PROVIDER=ollama AI_TIMEOUT=120s go run ./cmd/ctl serve     # local, free, no key; needs `ollama pull llama3.2`
+AI_PROVIDER=groq AI_API_KEY=… go run ./cmd/ctl serve           # hosted
+AI_PROVIDER=openrouter AI_API_KEY=… go run ./cmd/ctl serve     # hosted
+```
+
+What a model may see, what it may say, and what was actually used are in
+[AI-DISCLOSURE.md](AI-DISCLOSURE.md). The short version: two jobs (narrate
+one exception's root cause; cluster the open queue into themes), from
+minimised structured input, validated against a typed schema and policy
+gates, with a deterministic fallback on any failure and a counter in
+`/metrics` for each failure class. The AI packages cannot write to the
+database — structurally, and there is a test that proves it.
 
 ### Tests
 
