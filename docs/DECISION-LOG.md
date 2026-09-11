@@ -251,20 +251,22 @@ classification quality (reported as the matrix, not collapsed), and time
 to detect (an artefact under the 11-day clock jump) are each `null` with
 the reason in SCORECARDS.md.
 
-**Clean-environment run — partial, and why.** A fresh `git clone` of the
-freeze commit into a `golang:1.26` container was attempted twice; both
-runs died with I/O errors because the development machine's disk was
-full (897 KB free on C:, the Docker VM's disk image at 39 GB). The same
-fresh clone was then built and tested on the host with no `.env` and no
-reachable database: `go build ./...` succeeded and every package's suite
-passed except three `internal/ingest` round-trip tests, which failed while
-writing their temporary feed files — "There is not enough space on the
-disk" — an environment failure, not a code one (the same tests pass in
-the working tree). The container run should be repeated on a machine with
-disk headroom; it is listed under "What is not done".
+**Clean-environment run — done.** A fresh `git clone` of commit `bc43a16`
+into a `golang:1.26` container with no `.env`, `DATABASE_URL` pointed at
+the compose Postgres, README steps only: `go build ./...` succeeded; every
+package's suite passed, the DB suites included (`match` 1 026 s,
+`exception` 289 s, `canonical` 129 s, `evaluate` 98 s, `ingest` 42 s through
+the container's network hop). The first attempt hit Go's default 10-minute
+per-package timeout on `match`; the README now says `-timeout 30m`. The
+first two attempts before that died on a full disk (897 KB free on C:),
+which also wedged the Docker VM — an environment failure worth naming
+because it is exactly what "runs from a clean environment" exists to
+catch on someone else's machine. `ctl demo --seed a` from the container
+was refused by design: `--reset` only accepts a localhost database, and
+the URL from inside a container is `host.docker.internal`. The demo was
+run from the host instead (35 s).
 
-**What is not done.** The clean-environment container run (above) did
-not complete on this machine. The demo video is not recorded at the time
+**What is not done.** The demo video is not recorded at the time
 of this commit; `docs/SUBMISSION.md` carries the script and the six live
 rehearsals, and the README says where the link will go. The UI has no
 surface for level-4 proposals (CLI only). The AI hosted path was tested

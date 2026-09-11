@@ -14,7 +14,7 @@ every item is treated as a Phase 1 obligation (see
 |---|---|---|---|
 | 1 | [Phase 1] The core runs from a clean environment within the stated time-box. | ✅ | `docker compose up -d && go run ./cmd/ctl demo --seed a` — ~40 s on the reference machine, Go and Docker the only prerequisites; the UI is embedded so no Node toolchain is needed. Verified on a fresh clone in a container: see *Clean-environment run* below. |
 | 2 | [Phase 1] A documented seed regenerates the same feeds and ground truth. | ✅ | `config/generator.seed-{a,b,c}.yaml`; `truth/seed-*` are committed and regenerate byte-identical (`git status` is clean after `ctl demo`); `TestSameSeedProducesIdenticalOutput` and `TestRunIsDeterministic`. |
-| 3 | [Phase 1] Automated tests cover the core and material failure paths. | ✅ | `go test ./...` with no database: generator, contracts, canonical, matching (incl. determinism, decoys, idempotent rerun), money, authz, assist gates. `go test -p 1 ./...` with Postgres: persistence, idempotency, structural constraints, SoD refusal, control-total hold, ledger fold, ranked queue, AI routes. |
+| 3 | [Phase 1] Automated tests cover the core and material failure paths. | ✅ | `go test ./...` with no database: generator, contracts, canonical, matching (incl. determinism, decoys, idempotent rerun), money, authz, assist gates. `go test -p 1 -timeout 30m ./...` with Postgres: persistence, idempotency, structural constraints, SoD refusal, control-total hold, ledger fold, ranked queue, AI routes. |
 | 4 | [Phase 1] Core operation does not depend on AI. | ✅ | `AI_PROVIDER=null` is the default; every test runs under it; `TestNoDatabaseDependency` proves the AI packages cannot reach a write path; every AI surface renders "AI disabled — deterministic mode". |
 | 5 | [Phase 1] Monitoring, rollout and rollback are addressed. | ✅ | [OPERATIONS.md](OPERATIONS.md): `/metrics`, structured logs with `run_id`, alerting thresholds, staged rollout, ruleset-hash rollback, degraded mode. |
 | 6 | [Phase 1] Required source volume and gate anomaly classes are generated and tested. | ✅ | 1 800 instructions / ~5 480 records per seed across three partners; all six Phase 1 classes and all four Phase 2 classes injected with counts in `data/seed-*/quality-report.json`; ingestion, canonical and match tests per class. |
@@ -129,5 +129,6 @@ go build ./... && go test ./...           # no database needed
 go run ./cmd/ctl demo --seed a            # README steps only
 ```
 
-Result recorded in [DECISION-LOG.md](DECISION-LOG.md) under the M14
-honesty pass.
+Done — every package passes in the container, DB suites included, with
+`-timeout 30m`. Result and caveats recorded in
+[DECISION-LOG.md](DECISION-LOG.md) under the M14 honesty pass.

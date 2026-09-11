@@ -186,8 +186,12 @@ packages truncate and reuse the same shared tables, so run them one package at
 a time rather than letting `go test` fan packages out concurrently:
 
 ```bash
-go test -p 1 ./...
+go test -p 1 -timeout 30m ./...
 ```
+
+`-timeout 30m` matters: `internal/match`'s DB suite alone takes ~9 minutes
+on the reference machine and longer through a container's network hop, and
+Go's default per-package limit is 10.
 
 Without `-p 1`, two packages' DB suites can run against the same live
 database simultaneously and contend over the same rows — a real limitation of
